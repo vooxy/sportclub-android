@@ -4,6 +4,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.Add
@@ -32,8 +34,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,11 +43,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.MembershipDetails
-import com.tisbi.sportclub.db.MembershipStatus
-import com.tisbi.sportclub.db.PaymentMethod
-import com.tisbi.sportclub.repo.Database
-import com.tisbi.sportclub.repo.OpResult
+import com.tisbi.sportclub.data.ClientRow
+import com.tisbi.sportclub.data.MembershipRow
+import com.tisbi.sportclub.data.MembershipStatus
+import com.tisbi.sportclub.data.PaymentMethod
 import com.tisbi.sportclub.ui.common.ConfirmDialog
 import com.tisbi.sportclub.ui.common.DropdownField
 import com.tisbi.sportclub.ui.common.EmptyState
@@ -53,28 +54,25 @@ import com.tisbi.sportclub.ui.common.SearchField
 import com.tisbi.sportclub.ui.common.StatusChip
 import com.tisbi.sportclub.ui.common.fmtDate
 import com.tisbi.sportclub.ui.common.money
+import com.tisbi.sportclub.ui.viewmodel.AdminViewModel
 
-/** Подсистема работы с абонементами (ТЗ п. 4.2.2) */
+/** Подсистема работы с абонементами */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun MembershipsAdminTab(notify: (String) -> Unit) {
-    var search by remember { mutableStateOf("") }
+internal fun MembershipsAdminTab(vm: AdminViewModel, notify: (String) -> Unit) {
+    val search by vm.membershipsSearchState.collectAsState()
+    val memberships by vm.memberships.collectAsState()
     var statusFilter by remember { mutableStateOf<String?>(null) }
-    var refresh by remember { mutableIntStateOf(0) }
-    var creating by remember { mutableStateOf(false) }
-    var renewing by remember { mutableStateOf<MembershipDetails?>(null) }
-    var freezing by remember { mutableStateOf<MembershipDetails?>(null) }
-    var deleting by remember { mutableStateOf<MembershipDetails?>(null) }
+    var renewing by remember { mutableStateOf<MembershipRow?>(null) }
+    var freezing by remember { mutableStateOf<MembershipRow?>(null) }
+    var deleting by remember { mutableStateOf<MembershipRow?>(null) }
     var clientPicker by remember { mutableStateOf(false) }
-    var purchaseFor by remember { mutableStateOf<com.tisbi.sportclub.db.Client?>(null) }
+    var purchaseFor by remember { mutableStateOf<ClientRow?>(null) }
 
-    val memberships = remember(refresh, search, statusFilter) {
-        Database.memberships.all(search.ifBlank { null })
-            .filter { statusFilter == null || it.membership.status == statusFilter }
-    }
+    val filtered = memberships.filter { statusFilter == null || it.status == statusFilter }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        SearchField(search, { search = it }, hint = "Поиск по клиенту, типу или статусу")
+        SearchField(search, { vm.setMembershipsSearch(it) }, hint = "Поиск по клиенту, типу или статусу")
         Spacer(Modifier.height(10.dp))
         Row(
             Modifier
@@ -95,14 +93,14 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        if (memberships.isEmpty()) {
+        if (filtered.isEmpty()) {
             EmptyState("Абонементы не найдены")
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)
+                contentPadding = PaddingValues(bottom = 90.dp)
             ) {
-                items(memberships, key = { it.membership.id }) { m ->
+                items(filtered, key = { it.id }) { m ->
                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
                             Row(
@@ -118,12 +116,12 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     Text(
-                                        "${fmtDate(m.membership.startDate)} — ${fmtDate(m.membership.endDate)} • ${money(m.membership.purchasePrice)}",
+                                        "${fmtDate(m.startDate)} — ${fmtDate(m.endDate)} • ${money(m.purchasePrice)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                StatusChip(m.membership.status ?: "")
+                                StatusChip(m.status ?: "")
                             }
                             Row {
                                 IconButton(
@@ -144,12 +142,10 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
                                         tint = MaterialTheme.colorScheme.secondary
                                     )
                                 }
-                                if (m.membership.status != MembershipStatus.CLOSED) {
+                                if (m.status != MembershipStatus.CLOSED) {
                                     IconButton(
                                         onClick = {
-                                            Database.memberships.setStatus(m.membership.id, MembershipStatus.CLOSED)
-                                            refresh++
-                                            notify("Абонемент закрыт")
+                                            vm.closeMembership(m.id) { }
                                         },
                                         modifier = Modifier.padding(end = 4.dp)
                                     ) {
@@ -180,6 +176,7 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
 
     if (clientPicker) {
         ClientPickerDialog(
+            vm = vm,
             onDismiss = { clientPicker = false },
             onPicked = { client ->
                 clientPicker = false
@@ -189,30 +186,15 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
     }
 
     purchaseFor?.let { client ->
-        PurchaseForClientDialog(
-            client = client,
-            onDismiss = { purchaseFor = null },
-            onSuccess = { message ->
-                purchaseFor = null
-                refresh++
-                notify(message)
-            }
-        )
+        PurchaseForClientDialog(vm, client) { purchaseFor = null }
     }
 
     renewing?.let { m ->
-        val priceText = remember(m.membership.id) {
-            com.tisbi.sportclub.repo.TypesRepo()
-                .membershipTypeById(m.membership.idMembershipType)?.price?.let { money(it) } ?: "—"
-        }
         PaymentMethodDialog(
             title = "Продление абонемента",
-            text = "Клиент: ${m.clientFio}\nТип: ${m.typeName} (${m.duration} дн.)\nСтоимость: $priceText",
+            text = "Клиент: ${m.clientFio}\nТип: ${m.typeName} (${m.duration} дн.)\nСтоимость: ${money(m.purchasePrice)}",
             onConfirm = { method ->
-                when (val res = Database.memberships.renew(m.membership.id, method)) {
-                    is OpResult.Ok -> { refresh++; notify("Абонемент продлён, чек сформирован") }
-                    is OpResult.Error -> notify(res.message)
-                }
+                vm.renewMembership(m.id, method) { }
                 renewing = null
             },
             onDismiss = { renewing = null }
@@ -230,7 +212,7 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = days,
-                        onValueChange = { days = it.filter { c -> c.isDigit() }.take(3) },
+                        onValueChange = { days = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text("Срок заморозки, дней") },
                         singleLine = true
                     )
@@ -238,10 +220,7 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    when (val res = Database.memberships.freeze(m.membership.id, days.toIntOrNull() ?: 0)) {
-                        is OpResult.Ok -> { refresh++; notify("Абонемент заморожен") }
-                        is OpResult.Error -> notify(res.message)
-                    }
+                    vm.freezeMembership(m.id, days.toIntOrNull() ?: 0) { }
                     freezing = null
                 }) { Text("Заморозить") }
             },
@@ -254,24 +233,26 @@ internal fun MembershipsAdminTab(notify: (String) -> Unit) {
             title = "Удаление абонемента",
             text = "Вы действительно хотите удалить абонемент «${m.typeName}» клиента ${m.clientFio}? Связанные платежи будут удалены.",
             onConfirm = {
-                Database.memberships.delete(m.membership.id)
+                vm.deleteMembership(m.id) { }
                 deleting = null
-                refresh++
-                notify("Абонемент удалён")
             },
             onDismiss = { deleting = null }
         )
     }
 }
 
-/** Диалог выбора клиента (ТЗ п. 4.2: поле «Клиент» с таблицей и поиском) */
+/** Диалог выбора клиента (поиск по ФИО) */
 @Composable
 private fun ClientPickerDialog(
+    vm: AdminViewModel,
     onDismiss: () -> Unit,
-    onPicked: (com.tisbi.sportclub.db.Client) -> Unit
+    onPicked: (ClientRow) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
-    val clients = remember(search) { Database.clients.all(search.ifBlank { null }) }
+    val all by vm.allClients.collectAsState()
+    val clients = if (search.isBlank()) all else all.filter {
+        it.fioFull.contains(search, ignoreCase = true) || it.cardNumber?.contains(search) == true
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Выбор клиента") },

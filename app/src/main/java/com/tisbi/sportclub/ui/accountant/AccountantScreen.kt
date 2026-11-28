@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,9 +37,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -48,19 +49,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.User
-import com.tisbi.sportclub.repo.Database
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tisbi.sportclub.data.UserRow
 import com.tisbi.sportclub.ui.common.StatusChip
-import com.tisbi.sportclub.ui.common.fmtDate
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
 import com.tisbi.sportclub.ui.common.money
+import com.tisbi.sportclub.ui.viewmodel.AccountantViewModel
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
-/** Интерфейс бухгалтерии: платежи и финансовая отчётность (ТЗ п. 4.2.4) */
+/** Интерфейс бухгалтерии: платежи и финансовая отчётность */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AccountantScreen(user: User, onLogout: () -> Unit) {
+fun AccountantScreen(user: UserRow, onLogout: () -> Unit) {
+    val vm: AccountantViewModel = viewModel()
     var tab by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -99,28 +100,22 @@ fun AccountantScreen(user: User, onLogout: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         Box(Modifier.padding(padding)) {
-            if (tab == 0) PaymentsTab() else ReportsTab(::notify)
+            if (tab == 0) PaymentsTab(vm) else ReportsTab(vm) { notify(it) }
         }
     }
 }
 
 @Composable
-private fun PaymentsTab() {
-    var period by remember { mutableIntStateOf(1) } // 0 все, 1 день, 2 неделя, 3 месяц
-    val from = when (period) {
-        1 -> LocalDate.now()
-        2 -> LocalDate.now().minusDays(7)
-        3 -> LocalDate.now().minusMonths(1)
-        else -> null
-    }
-    val payments = remember(period) { Database.payments.all(from = from) }
+private fun PaymentsTab(vm: AccountantViewModel) {
+    val period by vm.periodState.collectAsState()
+    val payments by vm.payments.collectAsState()
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = period == 0, onClick = { period = 0 }, label = { Text("Все") })
-            FilterChip(selected = period == 1, onClick = { period = 1 }, label = { Text("Сегодня") })
-            FilterChip(selected = period == 2, onClick = { period = 2 }, label = { Text("Неделя") })
-            FilterChip(selected = period == 3, onClick = { period = 3 }, label = { Text("Месяц") })
+            FilterChip(selected = period == 0, onClick = { vm.setPeriod(0) }, label = { Text("Все") })
+            FilterChip(selected = period == 1, onClick = { vm.setPeriod(1) }, label = { Text("Сегодня") })
+            FilterChip(selected = period == 2, onClick = { vm.setPeriod(2) }, label = { Text("Неделя") })
+            FilterChip(selected = period == 3, onClick = { vm.setPeriod(3) }, label = { Text("Месяц") })
         }
         Spacer(Modifier.height(10.dp))
         if (payments.isEmpty()) {
@@ -130,9 +125,9 @@ private fun PaymentsTab() {
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
+                contentPadding = PaddingValues(bottom = 20.dp)
             ) {
-                items(payments, key = { it.payment.id }) { p ->
+                items(payments, key = { it.id }) { p ->
                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp)) {
                             Row(
@@ -141,10 +136,10 @@ private fun PaymentsTab() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(p.clientFio, fontWeight = FontWeight.Medium)
-                                StatusChip(p.payment.status ?: "")
+                                StatusChip(p.status ?: "")
                             }
                             Text(
-                                "${p.membershipTypeName.ifBlank { "—" }} • ${fmtDateTimeHuman(p.payment.paymentDate)}",
+                                "${p.typeName ?: "—"} • ${fmtDateTimeHuman(p.paymentDate)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -153,12 +148,12 @@ private fun PaymentsTab() {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    p.payment.paymentMethod ?: "",
+                                    p.paymentMethod ?: "",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    money(p.payment.amount),
+                                    money(p.amount),
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -171,18 +166,14 @@ private fun PaymentsTab() {
     }
 }
 
-/** Финансовый отчёт за период (ТЗ п. 4.2.4) с выгрузкой CSV */
+/** Финансовый отчёт за период с выгрузкой CSV */
 @Composable
-private fun ReportsTab(notify: (String) -> Unit) {
+private fun ReportsTab(vm: AccountantViewModel, notify: (String) -> Unit) {
     val context = LocalContext.current
-    var period by remember { mutableIntStateOf(2) } // 1 месяц, 2 квартал(90д), 3 год
-    val today = LocalDate.now()
-    val from = when (period) {
-        1 -> today.withDayOfMonth(1)
-        2 -> today.minusDays(90)
-        else -> today.minusMonths(12)
-    }
-    val report = remember(period) { Database.payments.report(from, today) }
+    val period by vm.periodState.collectAsState()
+    val total by vm.reportTotal.collectAsState()
+    val byMethod by vm.reportByMethod.collectAsState()
+    val byType by vm.reportByType.collectAsState()
 
     Column(
         Modifier
@@ -191,9 +182,9 @@ private fun ReportsTab(notify: (String) -> Unit) {
             .padding(16.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = period == 1, onClick = { period = 1 }, label = { Text("Месяц") })
-            FilterChip(selected = period == 2, onClick = { period = 2 }, label = { Text("90 дней") })
-            FilterChip(selected = period == 3, onClick = { period = 3 }, label = { Text("Год") })
+            FilterChip(selected = period == 1, onClick = { vm.setPeriod(1) }, label = { Text("Неделя") })
+            FilterChip(selected = period == 3, onClick = { vm.setPeriod(3) }, label = { Text("Месяц") })
+            FilterChip(selected = period == 0, onClick = { vm.setPeriod(0) }, label = { Text("Все") })
         }
 
         Card(
@@ -208,13 +199,13 @@ private fun ReportsTab(notify: (String) -> Unit) {
                     style = MaterialTheme.typography.labelLarge
                 )
                 Text(
-                    money(report.total),
+                    money(total.total),
                     color = Color(0xFFFFD700),
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Платежей: ${report.count} • ${fmtDate(from.toString())} — ${fmtDate(today.toString())}",
+                    "Платежей: ${total.count} • ${vm.periodLabel()}",
                     color = Color(0xFFB8B8D8),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -222,43 +213,43 @@ private fun ReportsTab(notify: (String) -> Unit) {
         }
 
         Text("По способам оплаты", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        report.byMethod.forEach { (method, sum) ->
+        byMethod.forEach { row ->
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(method)
-                Text(money(sum), fontWeight = FontWeight.SemiBold)
+                Text(row.label)
+                Text(money(row.total), fontWeight = FontWeight.SemiBold)
             }
         }
 
         Spacer(Modifier.height(14.dp))
         Text("По типам абонементов", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        report.byType.forEach { (type, sum) ->
+        byType.forEach { row ->
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(type)
-                Text(money(sum), fontWeight = FontWeight.SemiBold)
+                Text(row.label)
+                Text(money(row.total), fontWeight = FontWeight.SemiBold)
             }
         }
 
         Spacer(Modifier.height(20.dp))
         OutlinedButton(
             onClick = {
-                // Выгрузка отчёта в CSV (ТЗ п. 4.2.4: экспорт в распространённых форматах)
+                // Выгрузка отчёта в CSV для передачи в бухгалтерские программы
                 val csv = buildString {
                     appendLine("Финансовый отчёт ИС Спортивный клуб")
-                    appendLine("Период;$from;$today")
+                    appendLine("Период;${vm.periodLabel()}")
                     appendLine()
                     appendLine("Способ оплаты;Сумма")
-                    report.byMethod.forEach { (m, s) -> appendLine("$m;${s.toInt()}") }
+                    byMethod.forEach { row -> appendLine("${row.label};${(row.total ?: 0.0).toInt()}") }
                     appendLine()
                     appendLine("Тип абонемента;Сумма")
-                    report.byType.forEach { (t, s) -> appendLine("$t;${s.toInt()}") }
+                    byType.forEach { row -> appendLine("${row.label};${(row.total ?: 0.0).toInt()}") }
                     appendLine()
-                    appendLine("ИТОГО;${report.total.toInt()}")
+                    appendLine("ИТОГО;${(total.total ?: 0.0).toInt()}")
                 }
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"

@@ -3,6 +3,7 @@ package com.tisbi.sportclub.ui.trainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +27,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -35,6 +35,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,22 +48,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.User
-import com.tisbi.sportclub.repo.Database
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tisbi.sportclub.data.UserRow
 import com.tisbi.sportclub.ui.common.EmptyState
 import com.tisbi.sportclub.ui.common.fmtDate
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
 import com.tisbi.sportclub.ui.common.fmtTime
+import com.tisbi.sportclub.ui.viewmodel.TrainerViewModel
 import kotlinx.coroutines.launch
 
-/** Интерфейс тренера: своё расписание и отметка посещений (ТЗ п. 4.2, 4.2.5) */
+/** Интерфейс тренера: своё расписание и отметка посещений */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TrainerScreen(user: User, onLogout: () -> Unit) {
+fun TrainerScreen(user: UserRow, onLogout: () -> Unit) {
+    val vm: TrainerViewModel = viewModel()
     var tab by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val trainer = remember { user.idTrainer?.let { Database.trainers.byId(it) } }
+
+    LaunchedEffect(user.id) { vm.setTrainer(user.idTrainer ?: 0) }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -90,40 +95,33 @@ fun TrainerScreen(user: User, onLogout: () -> Unit) {
                 NavigationBarItem(
                     selected = tab == 1, onClick = { tab = 1 },
                     icon = { Icon(Icons.Default.CheckCircle, null) },
-                    label = { Text("Отметки") }
+                    label = { Text("Профиль") }
                 )
             }
         },
         snackbarHost = { SnackbarHost(snackbar) }
     ) { padding ->
         Box(Modifier.padding(padding)) {
-            if (tab == 0) TrainerSessionsTab(user) { notify(it) }
-            else TrainerProfileTab(trainer?.fio ?: user.fullName, trainer?.specialization, trainer?.phone)
+            if (tab == 0) TrainerSessionsTab(vm, user) { notify(it) }
+            else TrainerProfileTab(user)
         }
     }
 }
 
 @Composable
-private fun TrainerSessionsTab(user: User, notify: (String) -> Unit) {
-    var showPast by remember { mutableStateOf(false) }
-    var refresh by remember { mutableIntStateOf(0) }
+private fun TrainerSessionsTab(vm: TrainerViewModel, user: UserRow, notify: (String) -> Unit) {
+    val showPast by vm.pastState.collectAsState()
+    val sessions by vm.sessions.collectAsState()
     var openSession by remember { mutableStateOf<Long?>(null) }
-
-    val sessions = remember(refresh, showPast) {
-        Database.schedule.sessions(
-            trainerId = user.idTrainer,
-            includePast = showPast
-        )
-    }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
-                selected = !showPast, onClick = { showPast = false },
+                selected = !showPast, onClick = { vm.setPast(false) },
                 label = { Text("Предстоящие") }
             )
             FilterChip(
-                selected = showPast, onClick = { showPast = true },
+                selected = showPast, onClick = { vm.setPast(true) },
                 label = { Text("Проведённые") }
             )
         }
@@ -133,11 +131,11 @@ private fun TrainerSessionsTab(user: User, notify: (String) -> Unit) {
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
+                contentPadding = PaddingValues(bottom = 20.dp)
             ) {
-                items(sessions, key = { it.session.id }) { s ->
+                items(sessions, key = { it.id }) { s ->
                     Card(
-                        onClick = { openSession = s.session.id },
+                        onClick = { openSession = s.id },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     ) {
@@ -146,20 +144,21 @@ private fun TrainerSessionsTab(user: User, notify: (String) -> Unit) {
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(s.session.sessionName, fontWeight = FontWeight.Medium)
+                                Text(s.sessionName, fontWeight = FontWeight.Medium)
                                 Text(
-                                    fmtTime(s.session.startDateTime),
+                                    fmtTime(s.startDateTime),
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
-                                fmtDateTimeHuman(s.session.startDateTime).substringBefore(", ${fmtTime(s.session.startDateTime)}"),
+                                fmtDateTimeHuman(s.startDateTime)
+                                    .substringBefore(", ${fmtTime(s.startDateTime)}"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                "${s.session.hall} • записалось: ${s.bookedCount} из ${s.session.maxParticipants}",
+                                "${s.hall} • записалось: ${s.booked} из ${s.maxParticipants}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -171,33 +170,31 @@ private fun TrainerSessionsTab(user: User, notify: (String) -> Unit) {
     }
 
     openSession?.let { sessionId ->
-        val details = remember(sessionId) { Database.schedule.byId(sessionId) }
-        details?.let { session ->
+        val session = sessions.firstOrNull { it.id == sessionId }
+        session?.let { s ->
             AttendanceMarkDialog(
+                vm = vm,
                 sessionId = sessionId,
-                title = session.sessionName,
-                subtitle = fmtDateTimeHuman(session.startDateTime),
+                title = s.sessionName,
+                subtitle = fmtDateTimeHuman(s.startDateTime),
                 onClose = { openSession = null },
-                onChanged = {
-                    refresh++
-                    notify(it)
-                }
+                onChanged = { notify(it) }
             )
         }
     }
 }
 
-/** Отметка посещений на групповом занятии (ТЗ п. 4.2.5) */
+/** Отметка посещений на групповом занятии */
 @Composable
 private fun AttendanceMarkDialog(
+    vm: TrainerViewModel,
     sessionId: Long,
     title: String,
     subtitle: String,
     onClose: () -> Unit,
     onChanged: (String) -> Unit
 ) {
-    var refresh by remember { mutableIntStateOf(0) }
-    val bookings = remember(refresh) { Database.attendance.forSession(sessionId) }
+    val bookings by vm.sessionClients(sessionId).collectAsState()
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -217,8 +214,8 @@ private fun AttendanceMarkDialog(
                         modifier = Modifier.height(320.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(bookings, key = { it.attendance.id }) { b ->
-                            val visited = b.attendance.status == com.tisbi.sportclub.db.AttendanceStatus.VISITED
+                        items(bookings, key = { it.id }) { b ->
+                            val visited = b.status == com.tisbi.sportclub.data.AttendanceStatus.VISITED
                             Card(
                                 colors = CardDefaults.cardColors(
                                     containerColor = MaterialTheme.colorScheme.surfaceVariant
@@ -232,12 +229,7 @@ private fun AttendanceMarkDialog(
                                 ) {
                                     Text(b.clientFio, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                                     IconButton(onClick = {
-                                        Database.attendance.markVisited(b.attendance.id, !visited)
-                                        refresh++
-                                        onChanged(
-                                            if (!visited) "Отмечено: ${b.clientFio} пришёл"
-                                            else "Отметка снята: ${b.clientFio}"
-                                        )
+                                        vm.markVisited(b.id, !visited, b.clientFio) { onChanged(it) }
                                     }) {
                                         Icon(
                                             if (visited) Icons.Default.CheckCircle
@@ -261,17 +253,15 @@ private fun AttendanceMarkDialog(
 }
 
 @Composable
-private fun TrainerProfileTab(fio: String, specialization: String?, phone: String?) {
+private fun TrainerProfileTab(user: UserRow) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(18.dp)) {
-                Text(fio, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(user.fullName ?: "", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                com.tisbi.sportclub.ui.common.KeyValueRow("Специализация", specialization ?: "—")
-                com.tisbi.sportclub.ui.common.KeyValueRow("Телефон", phone ?: "—")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Роль", "Тренер")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Логин", user.login)
             }
         }
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(onClick = {}) { Text("Инструкции по работе с системой недоступны") }
     }
 }

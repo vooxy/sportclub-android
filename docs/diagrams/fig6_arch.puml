@@ -7,9 +7,9 @@ skinparam rectangle {
   BackgroundColor #EAF0F8
   BorderColor #1A237E
 }
-skinparam folder {
-  BackgroundColor #FFFFFF
-  BorderColor #1A237E
+skinparam database {
+  BackgroundColor #FDF3D0
+  BorderColor #8A6D00
 }
 
 rectangle "Уровень представления (Jetpack Compose, Material 3)" as ui {
@@ -20,30 +20,43 @@ rectangle "Уровень представления (Jetpack Compose, Material 
   rectangle "Экраны бухгалтерии:\nплатежи, отчёты" as buhUi
 }
 
+rectangle "Уровень ViewModel (AndroidViewModel, coroutines)" as vm {
+  rectangle "LoginViewModel" as lvm
+  rectangle "ClientViewModel\nStateFlow, viewModelScope" as cvm
+  rectangle "AdminViewModel\nStateFlow, viewModelScope" as avm
+  rectangle "TrainerViewModel" as tvm
+  rectangle "AccountantViewModel" as bvm
+}
+
 rectangle "Уровень бизнес-логики (репозитории)" as logic {
-  rectangle "UsersRepo\nClientsRepo\nTrainersRepo" as repo1
-  rectangle "ScheduleRepo\nMembershipRepo\nPaymentsRepo\nAttendanceRepo\nTypesRepo" as repo2
-  database "Транзакции:\nоформление, продление\nабонемента" as tx
+  rectangle "UsersRepo\nClientsRepo\nTrainersRepo\nTypesRepo" as repo1
+  rectangle "ScheduleRepo\nMembershipRepo\nPaymentsRepo\nAttendanceRepo" as repo2
 }
 
-rectangle "Уровень данных (DbHelper, SQLiteOpenHelper)" as data {
-  rectangle "Схема БД\n(9 таблиц, индексы)" as schema
-  rectangle "Контрольные данные\n(начальное заполнение)" as seed
-  rectangle "Триггеры\nцелостности (10 шт.)" as triggers
+rectangle "Уровень данных (Room 3.0.3)" as data {
+  rectangle "AppDao\n@Query: Flow / suspend\n@Transaction: purchase,\nrenew, каскадные удаления" as dao
+  database "AppDatabase\n(@Database, версия 1,\nединственный экземпляр)" as room
+  rectangle "assets/db/seed.sql\nassets/db/triggers.sql\n(загрузка в onCreate/onOpen)" as assets
 }
 
-database "SQLite\nsport_club.db" as sqlite
+database "SQLite\nsport_club.db\n(10 триггеров)" as sqlite
 
-login --> repo1
-clientUi --> repo2
-adminUi --> repo1
-adminUi --> repo2
-trainerUi --> repo2
-buhUi --> repo2
-repo1 --> schema
-repo2 --> tx
-tx --> schema
-schema --> sqlite
-seed --> schema
-triggers --> sqlite
+login --> lvm
+clientUi --> cvm
+adminUi --> avm
+trainerUi --> tvm
+buhUi --> bvm
+
+cvm --> repo2
+avm --> repo1
+avm --> repo2
+tvm --> repo2
+bvm --> repo2
+lvm --> repo1
+
+repo1 --> dao
+repo2 --> dao
+dao --> room
+room --> sqlite
+assets ..> room : Callback
 @enduml

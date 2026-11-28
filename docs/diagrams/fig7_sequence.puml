@@ -12,34 +12,39 @@ skinparam sequence {
 }
 
 actor "Клиент" as client
-participant "Экран\n«Расписание»" as screen
-participant "AttendanceRepo\n.book()" as repo
-participant "MembershipRepo" as mrepo
+participant "Экран\n«Расписание»\n(Compose)" as screen
+participant "ClientViewModel\n(viewModelScope,\nкорутина)" as vm
+participant "AttendanceRepo" as repo
+participant "AppDao\n(Room)" as dao
 database "SQLite\nsport_club.db" as db
 
 client -> screen : выбор занятия,\nнажатие «Записаться»
 activate screen
-screen -> repo : book(idClient, idSession)
+screen -> vm : book(idSession)
+activate vm
+vm -> repo : book(idClient, idSession)
 activate repo
-repo -> mrepo : activeMembership(idClient)
-activate mrepo
-mrepo -> db : SELECT * FROM Memberships\nWHERE Status = 'Активен'\nAND EndDate >= текущая дата
-db --> mrepo : абонемент найден
-deactivate mrepo
-alt абонемент отсутствует
-  repo --> screen : ошибка «Запись возможна\nтолько при действующем абонементе»
-  screen --> client : сообщение об ошибке
-else абонемент действующий
-  repo -> db : SELECT COUNT(*) FROM Attendance\n(число занятых мест, повторная запись)
-  db --> repo : места есть, записи нет
-  repo -> db : INSERT INTO Attendance\n(Status = 'Записан')
-  activate db
-  db -> db : триггеры trg_attendance_unique,\ntrg_attendance_capacity,\ntrg_attendance_membership
-  db --> repo : строка вставлена
-  deactivate db
-  repo --> screen : OpResult.Ok
-  deactivate repo
-  screen --> client : «Вы записаны на занятие»,\nсписок записей обновлён
-end
+repo -> dao : activeMembership(idClient)
+activate dao
+dao -> db : SELECT (suspend,\nвне главного потока)
+db --> dao : абонемент найден
+deactivate dao
+repo -> dao : bookedCount, alreadyBookedCount
+dao -> db : SELECT COUNT(*)
+db --> dao : места есть, записи нет
+deactivate dao
+repo -> dao : insertAttendance (@Insert, suspend)
+activate dao
+dao -> db : INSERT INTO Attendance\n(Status = 'Записан')
+activate db
+db -> db : триггеры trg_attendance_unique,\ntrg_attendance_capacity,\ntrg_attendance_membership
+db --> dao : строка вставлена
+deactivate db
+deactivate dao
+repo --> vm : OpResult.Ok
+deactivate repo
+vm --> screen : сообщение «Вы записаны»
+deactivate vm
+screen --> client : список записей обновлён\n(Flow → StateFlow → Compose)
 deactivate screen
 @enduml

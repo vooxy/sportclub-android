@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Home
@@ -39,6 +41,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,34 +51,35 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.AttendanceStatus
-import com.tisbi.sportclub.db.Client
-import com.tisbi.sportclub.db.MembershipStatus
-import com.tisbi.sportclub.db.User
-import com.tisbi.sportclub.repo.Database
-import com.tisbi.sportclub.repo.MembershipRepo
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tisbi.sportclub.data.ActiveMembershipRow
+import com.tisbi.sportclub.data.BookingRow
+import com.tisbi.sportclub.data.ClientEntity
+import com.tisbi.sportclub.data.UserRow
 import com.tisbi.sportclub.ui.common.StatusChip
+import com.tisbi.sportclub.ui.common.fmtDate
+import com.tisbi.sportclub.ui.common.fmtDateHuman
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
 import com.tisbi.sportclub.ui.common.plural
+import com.tisbi.sportclub.ui.viewmodel.ClientViewModel
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
-/** Интерфейс клиента (ТЗ п. 4.1.1: тонкий клиент мобильного приложения) */
+/** Интерфейс клиента: главная, расписание, записи, профиль */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ClientScreen(user: User, onLogout: () -> Unit) {
+fun ClientScreen(user: UserRow, onLogout: () -> Unit) {
+    val vm: ClientViewModel = viewModel()
     var tab by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    // Текущий клиент, привязанный к учётной записи
-    var client by remember { mutableStateOf(Database.clients.byId(user.idClient ?: -1)) }
-    var refreshTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(user.id) { vm.setClient(user.idClient ?: 0) }
 
     fun notify(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
@@ -91,7 +96,7 @@ fun ClientScreen(user: User, onLogout: () -> Unit) {
                 ),
                 actions = {
                     Text(
-                        client?.fio ?: "",
+                        vm.client.collectAsState().value?.fio ?: "",
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
                         modifier = Modifier.padding(end = 16.dp)
@@ -115,16 +120,10 @@ fun ClientScreen(user: User, onLogout: () -> Unit) {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                0 -> ClientHomeTab(client) { tab = 1 }
-                1 -> ScheduleTab(client) { message, reload ->
-                    notify(message)
-                    if (reload) {
-                        client = Database.clients.byId(user.idClient ?: -1)
-                        refreshTick++
-                    }
-                }
-                2 -> MyBookingsTab(client) { notify(it) }
-                else -> ProfileTab(client, user, onLogout) { notify(it) }
+                0 -> ClientHomeTab(vm) { tab = 1 }
+                1 -> ScheduleTab(vm) { message -> notify(message) }
+                2 -> MyBookingsTab(vm) { notify(it) }
+                else -> ProfileTab(vm, user, onLogout) { notify(it) }
             }
         }
     }
@@ -142,88 +141,16 @@ private fun clientTabs(): List<Pair<String, ImageVector>> = listOf(
 // ----------------------------------------------------------------------
 
 @Composable
-private fun ClientHomeTab(client: Client?, onGoToSchedule: () -> Unit) {
-    val repo = remember { MembershipRepo() }
-    var memberships by remember { mutableStateOf(client?.let { repo.forClient(it.id) } ?: emptyList()) }
-    var bookings by remember {
-        mutableStateOf(client?.let { Database.attendance.forClient(it.id, upcomingOnly = true) } ?: emptyList())
-    }
-    val active = memberships.firstOrNull { it.membership.status == MembershipStatus.ACTIVE && it.daysLeft >= 0 }
+private fun ClientHomeTab(vm: ClientViewModel, onGoToSchedule: () -> Unit) {
+    val active by vm.activeMembership.collectAsState()
+    val upcoming by vm.upcoming.collectAsState()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
-            // Карточка абонемента с золотым градиентом
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.Transparent)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1A1A6E), Color(0xFF000080), Color(0xFF28288F))
-                            )
-                        )
-                        .padding(20.dp)
-                ) {
-                    Column {
-                        Text(
-                            "Мой абонемент",
-                            color = Color(0xFFB8B8D8),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        if (active != null) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                active.typeName,
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Column {
-                                    Text("Действует до", color = Color(0xFFB8B8D8), style = MaterialTheme.typography.labelMedium)
-                                    Text(
-                                        com.tisbi.sportclub.ui.common.fmtDateHuman(active.membership.endDate),
-                                        color = Color(0xFFFFD700),
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text("Осталось", color = Color(0xFFB8B8D8), style = MaterialTheme.typography.labelMedium)
-                                    Text(
-                                        "${active.daysLeft} ${plural(active.daysLeft, "день", "дня", "дней")}",
-                                        color = Color(0xFF40E0D0),
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        } else {
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "Действующий абонемент отсутствует",
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Оформите абонемент в разделе «Профиль», чтобы записываться на занятия",
-                                color = Color(0xFFB8B8D8),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
+        item { MembershipCard(active) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
@@ -244,7 +171,6 @@ private fun ClientHomeTab(client: Client?, onGoToSchedule: () -> Unit) {
                 }
             }
         }
-
         item {
             Text(
                 "Ближайшие занятия",
@@ -253,8 +179,7 @@ private fun ClientHomeTab(client: Client?, onGoToSchedule: () -> Unit) {
                 modifier = Modifier.padding(top = 8.dp)
             )
         }
-
-        if (bookings.isEmpty()) {
+        if (upcoming.isEmpty()) {
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -269,7 +194,7 @@ private fun ClientHomeTab(client: Client?, onGoToSchedule: () -> Unit) {
                 }
             }
         } else {
-            items(bookings) { b ->
+            items(upcoming, key = { it.id }) { b ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -283,15 +208,86 @@ private fun ClientHomeTab(client: Client?, onGoToSchedule: () -> Unit) {
                             Text(b.sessionName ?: "Свободное посещение", fontWeight = FontWeight.SemiBold)
                             Text(
                                 buildString {
-                                    append(fmtDateTimeHuman(b.attendance.visitDateTime ?: b.startDateTime))
+                                    append(fmtDateTimeHuman(b.startDateTime ?: b.startDateTime))
                                     if (!b.hall.isNullOrBlank()) append(" • ${b.hall}")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        StatusChip(b.attendance.status)
+                        StatusChip(b.status ?: "")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MembershipCard(active: ActiveMembershipRow?) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1A1A6E), Color(0xFF000080), Color(0xFF28288F))
+                    )
+                )
+                .padding(20.dp)
+        ) {
+            Column {
+                Text(
+                    "Мой абонемент",
+                    color = Color(0xFFB8B8D8),
+                    style = MaterialTheme.typography.labelLarge
+                )
+                if (active != null) {
+                    val daysLeft = LocalDate.parse(active.endDate ?: "").toEpochDay() -
+                            LocalDate.now().toEpochDay()
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        active.typeName,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Действует до", color = Color(0xFFB8B8D8), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                fmtDateHuman(active.endDate),
+                                color = Color(0xFFFFD700),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Осталось", color = Color(0xFFB8B8D8), style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                "$daysLeft ${plural(daysLeft, "день", "дня", "дней")}",
+                                color = Color(0xFF40E0D0),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Действующий абонемент отсутствует",
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Оформите абонемент в разделе «Профиль», чтобы записываться на занятия",
+                        color = Color(0xFFB8B8D8),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
             }
         }
@@ -303,18 +299,13 @@ private fun ClientHomeTab(client: Client?, onGoToSchedule: () -> Unit) {
 // ----------------------------------------------------------------------
 
 @Composable
-private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
-    var refresh by remember { mutableIntStateOf(0) }
-    val upcoming = remember(refresh) {
-        client?.let { Database.attendance.forClient(it.id, upcomingOnly = true) } ?: emptyList()
-    }
-    val history = remember(refresh) {
-        client?.let { Database.attendance.forClient(it.id) } ?: emptyList()
-    }
+private fun MyBookingsTab(vm: ClientViewModel, notify: (String) -> Unit) {
+    val upcoming by vm.upcoming.collectAsState()
+    val history by vm.history.collectAsState()
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -323,7 +314,7 @@ private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
         if (upcoming.isEmpty()) {
             item { Text("Нет предстоящих записей", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
-            items(upcoming) { b ->
+            items(upcoming, key = { it.id }) { b ->
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                     Column(Modifier.padding(16.dp)) {
                         Row(
@@ -332,11 +323,11 @@ private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(b.sessionName ?: "Посещение", fontWeight = FontWeight.SemiBold)
-                            StatusChip(b.attendance.status)
+                            StatusChip(b.status ?: "")
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            fmtDateTimeHuman(b.attendance.visitDateTime),
+                            fmtDateTimeHuman(b.startDateTime),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -356,11 +347,7 @@ private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
                         }
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
-                            onClick = {
-                                Database.attendance.cancelBooking(b.attendance.id)
-                                refresh++
-                                notify("Запись отменена")
-                            },
+                            onClick = { vm.cancel(b.id) { notify(it) } },
                             modifier = Modifier.height(38.dp)
                         ) { Text("Отменить запись") }
                     }
@@ -376,11 +363,10 @@ private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
                 modifier = Modifier.padding(top = 16.dp)
             )
         }
-        val past = history.filter { it.attendance.status != AttendanceStatus.BOOKED }
-        if (past.isEmpty()) {
+        if (history.isEmpty()) {
             item { Text("История пуста", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
-            items(past) { b ->
+            items(history, key = { it.id }) { b ->
                 Card(
                     Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -396,12 +382,12 @@ private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                fmtDateTimeHuman(b.attendance.visitDateTime),
+                                fmtDateTimeHuman(b.startDateTime),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        StatusChip(b.attendance.status)
+                        StatusChip(b.status ?: "")
                     }
                 }
             }
@@ -414,14 +400,9 @@ private fun MyBookingsTab(client: Client?, notify: (String) -> Unit) {
 // ----------------------------------------------------------------------
 
 @Composable
-private fun ProfileTab(clientParam: Client?, user: User, onLogout: () -> Unit, notify: (String) -> Unit) {
-    val client = clientParam ?: run {
-        Text("Профиль клиента не найден", modifier = Modifier.padding(16.dp))
-        return
-    }
-    var refresh by remember { mutableIntStateOf(0) }
-    val repo = remember { MembershipRepo() }
-    val memberships = remember(refresh) { repo.forClient(client.id) }
+private fun ProfileTab(vm: ClientViewModel, user: UserRow, onLogout: () -> Unit, notify: (String) -> Unit) {
+    val client by vm.client.collectAsState()
+    val memberships by vm.myMemberships.collectAsState()
     var showPurchase by remember { mutableStateOf(false) }
 
     Column(
@@ -430,15 +411,19 @@ private fun ProfileTab(clientParam: Client?, user: User, onLogout: () -> Unit, n
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
+        val c: ClientEntity = client ?: run {
+            Text("Профиль клиента не найден")
+            return@Column
+        }
         Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
             Column(Modifier.padding(18.dp)) {
-                Text(client.fioFull, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(c.fioFull, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
-                com.tisbi.sportclub.ui.common.KeyValueRow("Номер карты", client.cardNumber ?: "—")
-                com.tisbi.sportclub.ui.common.KeyValueRow("Телефон", client.phone)
-                com.tisbi.sportclub.ui.common.KeyValueRow("Электронная почта", client.email ?: "—")
-                com.tisbi.sportclub.ui.common.KeyValueRow("Дата рождения", com.tisbi.sportclub.ui.common.fmtDate(client.birthDate))
-                com.tisbi.sportclub.ui.common.KeyValueRow("Дата регистрации", com.tisbi.sportclub.ui.common.fmtDate(client.registrationDate))
+                com.tisbi.sportclub.ui.common.KeyValueRow("Номер карты", c.cardNumber ?: "—")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Телефон", c.phone)
+                com.tisbi.sportclub.ui.common.KeyValueRow("Электронная почта", c.email ?: "—")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Дата рождения", fmtDate(c.birthDate))
+                com.tisbi.sportclub.ui.common.KeyValueRow("Дата регистрации", fmtDate(c.registrationDate))
             }
         }
 
@@ -450,7 +435,7 @@ private fun ProfileTab(clientParam: Client?, user: User, onLogout: () -> Unit, n
         ) {
             Icon(Icons.Default.CreditCard, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (memberships.any { it.membership.status == MembershipStatus.ACTIVE }) "Продлить абонемент" else "Купить абонемент")
+            Text(if (activeMembershipExists(memberships)) "Продлить абонемент" else "Купить абонемент")
         }
 
         Text(
@@ -472,12 +457,12 @@ private fun ProfileTab(clientParam: Client?, user: User, onLogout: () -> Unit, n
                     Column(Modifier.weight(1f)) {
                         Text(m.typeName, fontWeight = FontWeight.Medium)
                         Text(
-                            "${com.tisbi.sportclub.ui.common.fmtDate(m.membership.startDate)} — ${com.tisbi.sportclub.ui.common.fmtDate(m.membership.endDate)}",
+                            "${fmtDate(m.startDate)} — ${fmtDate(m.endDate)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    StatusChip(m.membership.status ?: "")
+                    StatusChip(m.status ?: "")
                 }
             }
         }
@@ -495,14 +480,15 @@ private fun ProfileTab(clientParam: Client?, user: User, onLogout: () -> Unit, n
 
     if (showPurchase) {
         PurchaseMembershipDialog(
-            client = client,
+            vm = vm,
             onDismiss = { showPurchase = false },
             onSuccess = { message ->
                 showPurchase = false
-                refresh++
                 notify(message)
-            },
-            onError = { notify(it) }
+            }
         )
     }
 }
+
+private fun activeMembershipExists(list: List<com.tisbi.sportclub.data.ClientMembershipRow>): Boolean =
+    list.any { it.status == com.tisbi.sportclub.data.MembershipStatus.ACTIVE }

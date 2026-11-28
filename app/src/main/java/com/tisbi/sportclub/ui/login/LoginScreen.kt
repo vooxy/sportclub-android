@@ -1,6 +1,5 @@
 package com.tisbi.sportclub.ui.login
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +23,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RequestQuote
 import androidx.compose.material.icons.filled.SportsMartialArts
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -46,12 +44,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.User
-import com.tisbi.sportclub.repo.Database
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tisbi.sportclub.data.UserRow
+import com.tisbi.sportclub.ui.viewmodel.LoginResult
+import com.tisbi.sportclub.ui.viewmodel.LoginViewModel
 
-/** Экран входа в ИС «Спортивный клуб» (авторизация по логину и паролю, ТЗ п. 4.4.4.1) */
+/** Экран входа в ИС «Спортивный клуб» (авторизация по логину и паролю) */
 @Composable
-fun LoginScreen(onLogin: (User) -> Unit) {
+fun LoginScreen(onLogin: (UserRow) -> Unit) {
+    val vm: LoginViewModel = viewModel()
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -123,13 +124,15 @@ fun LoginScreen(onLogin: (User) -> Unit) {
         Spacer(Modifier.height(20.dp))
         Button(
             onClick = {
-                val user = Database.users.login(login, password)
-                if (user == null) error = "Неверный логин или пароль"
-                else onLogin(user)
+                vm.login(login, password) { result ->
+                    when (result) {
+                        is LoginResult.Success -> onLogin(result.user)
+                        is LoginResult.Failure -> error = result.message
+                    }
+                }
             },
             modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            shape = RoundedCornerShape(12.dp)
         ) {
             Text("Войти", style = MaterialTheme.typography.titleMedium)
         }
@@ -179,8 +182,12 @@ fun LoginScreen(onLogin: (User) -> Unit) {
                     }
                     OutlinedButton(
                         onClick = {
-                            val user = Database.users.login(demoLogin, "1234")
-                            if (user != null) onLogin(user)
+                            vm.login(demoLogin, "1234") { result ->
+                                when (result) {
+                                    is LoginResult.Success -> onLogin(result.user)
+                                    is LoginResult.Failure -> error = result.message
+                                }
+                            }
                         },
                         modifier = Modifier.padding(end = 8.dp)
                     ) { Text("Войти") }

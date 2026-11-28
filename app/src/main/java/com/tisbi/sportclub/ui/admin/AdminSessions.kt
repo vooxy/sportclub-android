@@ -4,19 +4,18 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -34,8 +33,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -43,35 +43,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.WorkoutSession
-import com.tisbi.sportclub.repo.Database
+import com.tisbi.sportclub.data.AttendanceStatus
+import com.tisbi.sportclub.data.WorkoutSessionEntity
 import com.tisbi.sportclub.repo.OpResult
-import com.tisbi.sportclub.repo.TypesRepo
 import com.tisbi.sportclub.ui.common.ConfirmDialog
+import com.tisbi.sportclub.ui.common.DatePickerField
 import com.tisbi.sportclub.ui.common.DropdownField
 import com.tisbi.sportclub.ui.common.EmptyState
 import com.tisbi.sportclub.ui.common.TimePickerField
-import com.tisbi.sportclub.ui.common.DatePickerField
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
+import com.tisbi.sportclub.ui.viewmodel.AdminViewModel
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
-private val HALLS = listOf("Зал №1", "Зал №2", "Зал единоборств", "Бассейн")
+internal val HALLS = listOf("Зал №1", "Зал №2", "Зал единоборств", "Бассейн", "Тренажёрный зал")
 
-/** Подсистема работы с расписанием занятий (ТЗ п. 4.2.3) */
+/** Подсистема работы с расписанием занятий */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SessionsTab(notify: (String) -> Unit) {
-    var refresh by remember { mutableIntStateOf(0) }
-    var hallFilter by remember { mutableStateOf<String?>(null) }
-    var showPast by remember { mutableStateOf(false) }
+internal fun SessionsTab(vm: AdminViewModel, notify: (String) -> Unit) {
+    val hall by vm.sessionsHallState.collectAsState()
+    val showPast by vm.sessionsPastState.collectAsState()
+    val sessions by vm.sessions.collectAsState()
     var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<WorkoutSession?>(null) }
-    var deleting by remember { mutableStateOf<WorkoutSession?>(null) }
+    var editing by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
+    var editingId by remember { mutableStateOf<Long?>(null) }
+    var deleting by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
 
-    val sessions = remember(refresh, hallFilter, showPast) {
-        Database.schedule.sessions(hall = hallFilter, includePast = showPast)
+    LaunchedEffect(editingId) {
+        editingId?.let { id -> vm.sessionById(id)?.let { editing = it } }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -82,20 +83,20 @@ internal fun SessionsTab(notify: (String) -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
-                selected = hallFilter == null,
-                onClick = { hallFilter = null },
+                selected = hall.isEmpty(),
+                onClick = { vm.setSessionsHall("") },
                 label = { Text("Все залы") }
             )
-            HALLS.forEach { hall ->
+            HALLS.forEach { h ->
                 FilterChip(
-                    selected = hallFilter == hall,
-                    onClick = { hallFilter = hall },
-                    label = { Text(hall) }
+                    selected = hall == h,
+                    onClick = { vm.setSessionsHall(h) },
+                    label = { Text(h) }
                 )
             }
             FilterChip(
                 selected = showPast,
-                onClick = { showPast = !showPast },
+                onClick = { vm.setSessionsPast(!showPast) },
                 label = { Text("Прошедшие") }
             )
         }
@@ -105,9 +106,9 @@ internal fun SessionsTab(notify: (String) -> Unit) {
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)
+                contentPadding = PaddingValues(bottom = 90.dp)
             ) {
-                items(sessions, key = { it.session.id }) { s ->
+                items(sessions, key = { it.id }) { s ->
                     Card(
                         Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -122,22 +123,22 @@ internal fun SessionsTab(notify: (String) -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(s.session.sessionName, fontWeight = FontWeight.Medium)
+                                Text(s.sessionName, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${fmtDateTimeHuman(s.session.startDateTime)} • ${s.session.hall}",
+                                    "${fmtDateTimeHuman(s.startDateTime)} • ${s.hall}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    "${s.typeName} • ${s.trainerFio} • ${s.bookedCount}/${s.session.maxParticipants} мест",
+                                    "${s.typeName} • ${s.trainerFio} • ${s.booked}/${s.maxParticipants} мест",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { editing = s.session }) {
+                            IconButton(onClick = { editingId = s.id }) {
                                 Icon(Icons.Default.Edit, contentDescription = "Редактировать")
                             }
-                            IconButton(onClick = { deleting = s.session }) {
+                            IconButton(onClick = { deleting = s.toEntity() }) {
                                 Icon(
                                     Icons.Default.Delete, contentDescription = "Удалить",
                                     tint = MaterialTheme.colorScheme.error
@@ -159,43 +160,16 @@ internal fun SessionsTab(notify: (String) -> Unit) {
     }
 
     if (creating) {
-        SessionFormDialog(
-            initial = null,
-            onDismiss = { creating = false },
-            onSave = { result ->
-                creating = false
-                refresh++
-                notify(
-                    when (result) {
-                        is OpResult.Ok -> "Занятие добавлено в расписание"
-                        is OpResult.Error -> result.message
-                    }
-                )
-            }
-        )
+        SessionFormDialog(vm, null, { creating = false })
     }
 
     editing?.let { s ->
-        SessionFormDialog(
-            initial = s,
-            onDismiss = { editing = null },
-            onSave = { result ->
-                editing = null
-                refresh++
-                notify(
-                    when (result) {
-                        is OpResult.Ok -> "Занятие обновлено"
-                        is OpResult.Error -> result.message
-                    }
-                )
-            }
-        )
+        SessionFormDialog(vm, s) { editing = null; editingId = null }
     }
 
     deleting?.let { s ->
-        val booked = remember(s.id) {
-            Database.attendance.forSession(s.id).count { it.attendance.status == com.tisbi.sportclub.db.AttendanceStatus.BOOKED }
-        }
+        var booked by remember { mutableStateOf(0) }
+        LaunchedEffect(s.id) { booked = vm.bookedCount(s.id) }
         ConfirmDialog(
             title = "Удаление занятия",
             text = if (booked > 0)
@@ -203,29 +177,39 @@ internal fun SessionsTab(notify: (String) -> Unit) {
             else
                 "Вы действительно хотите удалить занятие «${s.sessionName}»?",
             onConfirm = {
-                Database.schedule.delete(s.id)
+                vm.deleteSession(s.id) { }
                 deleting = null
-                refresh++
-                notify("Занятие удалено из расписания")
             },
             onDismiss = { deleting = null }
         )
     }
 }
 
+/** Проекция строки списка в сущность (для удаления достаточно id) */
+private fun com.tisbi.sportclub.data.SessionRow.toEntity() = WorkoutSessionEntity(
+    id = id,
+    sessionName = sessionName,
+    idSessionType = idSessionType,
+    idTrainer = idTrainer,
+    startDateTime = startDateTime,
+    duration = duration,
+    maxParticipants = maxParticipants,
+    hall = hall
+)
+
 /**
  * Форма занятия: название, тип, тренер, дата, время, длительность,
- * лимит участников, зал. Перед сохранением выполняется проверка
- * пересечений по времени для тренера и зала (ТЗ п. 4.2.3).
+ * лимит участников, зал. Перед сохранением проверяется отсутствие
+ * пересечений по времени для зала и тренера.
  */
 @Composable
 internal fun SessionFormDialog(
-    initial: WorkoutSession?,
-    onDismiss: () -> Unit,
-    onSave: (OpResult) -> Unit
+    vm: AdminViewModel,
+    initial: WorkoutSessionEntity?,
+    onDismiss: () -> Unit
 ) {
-    val types = remember { TypesRepo().sessionTypes() }
-    val trainers = remember { Database.trainers.all() }
+    val types by vm.sessionTypes.collectAsState()
+    val trainers by vm.trainers.collectAsState()
 
     val initialDate = initial?.startDateTime?.let {
         runCatching { LocalDate.parse(it.substring(0, 10)) }.getOrNull()
@@ -299,14 +283,14 @@ internal fun SessionFormDialog(
                 ) {
                     OutlinedTextField(
                         value = duration,
-                        onValueChange = { duration = it.filter { c -> c.isDigit() }.take(3) },
+                        onValueChange = { duration = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text("Длительность, мин") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = maxParticipants,
-                        onValueChange = { maxParticipants = it.filter { c -> c.isDigit() }.take(3) },
+                        onValueChange = { maxParticipants = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text("Макс. участников") },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -319,11 +303,12 @@ internal fun SessionFormDialog(
                 when {
                     name.isBlank() -> error = "Укажите название занятия"
                     duration.toIntOrNull() == null || duration.toInt() <= 0 -> error = "Укажите длительность в минутах"
-                    maxParticipants.toIntOrNull() == null || maxParticipants.toInt() <= 0 -> error = "Укажите лимит участников"
+                    maxParticipants.toIntOrNull() == null || maxParticipants.toInt() <= 0 ->
+                        error = "Укажите лимит участников"
                     trainerId == null -> error = "Выберите тренера"
                     else -> {
                         val start = date.atTime(time).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                        val session = WorkoutSession(
+                        val session = WorkoutSessionEntity(
                             id = initial?.id ?: 0,
                             sessionName = name.trim(),
                             idSessionType = typeId,
@@ -333,9 +318,9 @@ internal fun SessionFormDialog(
                             maxParticipants = maxParticipants.toInt(),
                             hall = hall
                         )
-                        val result = if (initial == null) Database.schedule.insert(session, trainerId!!)
-                        else Database.schedule.update(session, trainerId!!)
-                        onSave(result)
+                        if (initial == null) vm.insertSession(session) { }
+                        else vm.updateSession(session) { }
+                        onDismiss()
                     }
                 }
             }) { Text(if (initial == null) "Добавить" else "Сохранить") }

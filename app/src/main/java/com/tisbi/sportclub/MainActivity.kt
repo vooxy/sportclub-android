@@ -9,7 +9,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.tisbi.sportclub.db.User
+import com.tisbi.sportclub.data.Roles
+import com.tisbi.sportclub.data.UserRow
 import com.tisbi.sportclub.ui.accountant.AccountantScreen
 import com.tisbi.sportclub.ui.admin.AdminScreen
 import com.tisbi.sportclub.ui.client.ClientScreen
@@ -28,20 +29,20 @@ class MainActivity : ComponentActivity() {
                 if (user == null) {
                     LoginScreen(onLogin = { user = it })
                 } else {
-                    val current = user!!
-                    RoleHost(user = current, onLogout = { user = null })
+                    RoleHost(user = user!!, onLogout = { user = null })
                 }
             }
         }
     }
 }
 
+/** Маршрутизация по роли учётной записи */
 @Composable
-private fun RoleHost(user: User, onLogout: () -> Unit) {
+private fun RoleHost(user: UserRow, onLogout: () -> Unit) {
     when (user.role) {
-        com.tisbi.sportclub.db.Roles.ADMIN -> AdminScreen(user, onLogout)
-        com.tisbi.sportclub.db.Roles.TRAINER -> TrainerScreen(user, onLogout)
-        com.tisbi.sportclub.db.Roles.ACCOUNTANT -> AccountantScreen(user, onLogout)
+        Roles.ADMIN -> AdminScreen(user, onLogout)
+        Roles.TRAINER -> TrainerScreen(user, onLogout)
+        Roles.ACCOUNTANT -> AccountantScreen(user, onLogout)
         else -> ClientScreen(user, onLogout)
     }
 }

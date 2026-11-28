@@ -3,13 +3,13 @@ package com.tisbi.sportclub.ui.admin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -19,15 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.SportsMartialArts
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -35,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -45,6 +40,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,26 +54,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.Client
-import com.tisbi.sportclub.db.User
-import com.tisbi.sportclub.repo.Database
-import com.tisbi.sportclub.repo.MembershipRepo
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tisbi.sportclub.data.ClientEntity
+import com.tisbi.sportclub.data.ClientRow
+import com.tisbi.sportclub.data.MembershipTypeEntity
+import com.tisbi.sportclub.data.PaymentMethod
+import com.tisbi.sportclub.data.UserRow
 import com.tisbi.sportclub.repo.OpResult
 import com.tisbi.sportclub.ui.common.ConfirmDialog
-import com.tisbi.sportclub.ui.common.DropdownField
 import com.tisbi.sportclub.ui.common.EmptyState
 import com.tisbi.sportclub.ui.common.SearchField
 import com.tisbi.sportclub.ui.common.StatusChip
 import com.tisbi.sportclub.ui.common.fmtDate
 import com.tisbi.sportclub.ui.common.fmtDateHuman
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
+import com.tisbi.sportclub.ui.common.money
+import com.tisbi.sportclub.ui.viewmodel.AdminViewModel
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 /** Интерфейс администратора клуба */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AdminScreen(user: User, onLogout: () -> Unit) {
+fun AdminScreen(user: UserRow, onLogout: () -> Unit) {
+    val vm: AdminViewModel = viewModel()
     var tab by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -122,44 +123,46 @@ fun AdminScreen(user: User, onLogout: () -> Unit) {
     ) { padding ->
         Box(Modifier.padding(padding)) {
             when (tab) {
-                0 -> ClientsTab(::notify)
-                1 -> TrainersTab(::notify)
-                2 -> SessionsTab(::notify)
-                3 -> MembershipsAdminTab(::notify)
-                else -> MoreTab(::notify, onLogout)
+                0 -> ClientsTab(vm) { notify(it) }
+                1 -> TrainersTab(vm) { notify(it) }
+                2 -> SessionsTab(vm) { notify(it) }
+                3 -> MembershipsAdminTab(vm) { notify(it) }
+                else -> MoreTab(vm, onLogout) { notify(it) }
             }
         }
     }
 }
 
 // ----------------------------------------------------------------------
-// Модуль «Управление клиентами» (ТЗ п. 4.2.1.1)
+// Модуль «Управление клиентами»
 // ----------------------------------------------------------------------
 
 @Composable
-internal fun ClientsTab(notify: (String) -> Unit) {
-    var search by remember { mutableStateOf("") }
-    var refresh by remember { mutableIntStateOf(0) }
-    var editing by remember { mutableStateOf<Client?>(null) }
+internal fun ClientsTab(vm: AdminViewModel, notify: (String) -> Unit) {
+    val search by vm.clientsSearchState.collectAsState()
+    val clients by vm.clients.collectAsState()
+    var editing by remember { mutableStateOf<ClientEntity?>(null) }
+    var editingId by remember { mutableStateOf<Long?>(null) }
     var creating by remember { mutableStateOf(false) }
-    var opened by remember { mutableStateOf<Client?>(null) }
-    var deleting by remember { mutableStateOf<Client?>(null) }
+    var opened by remember { mutableStateOf<ClientRow?>(null) }
+    var deleting by remember { mutableStateOf<ClientRow?>(null) }
 
-    val clients = remember(refresh, search) { Database.clients.all(search.ifBlank { null }) }
-    val repo = remember { MembershipRepo() }
+    // Загрузка полной карточки по идентификатору для формы редактирования
+    LaunchedEffect(editingId) {
+        editingId?.let { id -> vm.clientById(id)?.let { editing = it } }
+    }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        SearchField(search, { search = it }, hint = "Поиск по фамилии, телефону или карте")
+        SearchField(search, { vm.setClientsSearch(it) }, hint = "Поиск по фамилии, телефону или карте")
         Spacer(Modifier.height(12.dp))
         if (clients.isEmpty()) {
             EmptyState("Клиенты не найдены")
         } else {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 90.dp)
+                contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(clients, key = { it.id }) { c ->
-                    val active = remember(refresh, c.id) { repo.activeMembership(c.id) }
                     Card(
                         onClick = { opened = c },
                         modifier = Modifier.fillMaxWidth(),
@@ -179,7 +182,7 @@ internal fun ClientsTab(notify: (String) -> Unit) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (active != null) StatusChip("Активен до ${fmtDate(active.endDate)}")
+                                if (c.activeEnd != null) StatusChip("Активен до ${fmtDate(c.activeEnd)}")
                                 else StatusChip("Без абонемента")
                             }
                         }
@@ -199,37 +202,29 @@ internal fun ClientsTab(notify: (String) -> Unit) {
 
     if (creating) {
         ClientFormDialog(
+            vm = vm,
             initial = null,
             onDismiss = { creating = false },
-            onSave = { client ->
-                creating = false
-                refresh++
-                notify("Клиент «${client.fio}» зарегистрирован. Номер карты: ${client.cardNumber}")
-            },
-            onError = { notify(it) }
+            onSaved = { creating = false }
         )
     }
 
     editing?.let { edit ->
         ClientFormDialog(
+            vm = vm,
             initial = edit,
-            onDismiss = { editing = null },
-            onSave = { client ->
-                editing = null
-                refresh++
-                notify("Данные клиента «${client.fio}» обновлены")
-            },
-            onError = { notify(it) }
+            onDismiss = { editing = null; editingId = null },
+            onSaved = { editing = null; editingId = null }
         )
     }
 
-    opened?.let { c ->
+    opened?.let { row ->
         ClientCardDialog(
-            client = Database.clients.byId(c.id) ?: c,
-            onEdit = { editing = it; opened = null },
+            vm = vm,
+            row = row,
+            onEdit = { editingId = it; opened = null },
             onDelete = { deleting = it; opened = null },
-            onClose = { opened = null },
-            onMembershipEvent = { refresh++ }
+            onClose = { opened = null }
         )
     }
 
@@ -238,34 +233,24 @@ internal fun ClientsTab(notify: (String) -> Unit) {
             title = "Удаление клиента",
             text = "Вы действительно хотите удалить клиента «${c.fio}»? Будут удалены его абонементы, записи и платежи.",
             onConfirm = {
-                Database.memberships.forClient(c.id).forEach { m ->
-                    Database.memberships.delete(m.membership.id)
-                }
-                Database.write { db ->
-                    db.delete("Attendance", "ID_Client = ?", arrayOf(c.id.toString()))
-                    db.delete("Users", "ID_Client = ?", arrayOf(c.id.toString()))
-                    db.delete("Clients", "ID = ?", arrayOf(c.id.toString()))
-                }
+                vm.deleteClient(c.id) { }
                 deleting = null
-                refresh++
-                notify("Клиент удалён")
             },
             onDismiss = { deleting = null }
         )
     }
 }
 
-/**
- * Форма создания/редактирования клиента с валидацией по ТЗ п. 4.2:
- * ФИО — только буквы, до 30 символов, первая заглавная; телефон +7 (11 цифр);
- * e-mail — проверка формата; дата рождения — не позже текущей.
- */
+// ----------------------------------------------------------------------
+// Форма создания/редактирования клиента с валидацией
+// ----------------------------------------------------------------------
+
 @Composable
 internal fun ClientFormDialog(
-    initial: Client?,
+    vm: AdminViewModel,
+    initial: ClientEntity?,
     onDismiss: () -> Unit,
-    onSave: (Client) -> Unit,
-    onError: (String) -> Unit
+    onSaved: () -> Unit
 ) {
     var lastName by remember { mutableStateOf(initial?.lastName ?: "") }
     var firstName by remember { mutableStateOf(initial?.firstName ?: "") }
@@ -275,23 +260,22 @@ internal fun ClientFormDialog(
     var phone by remember { mutableStateOf(initial?.phone ?: "+7 (") }
     var email by remember { mutableStateOf(initial?.email ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
+    var cardNumber by remember { mutableStateOf(initial?.cardNumber) }
+
+    LaunchedEffect(cardNumber) {
+        if (cardNumber == null) cardNumber = vm.nextCardNumber()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            val titleText = if (initial == null) {
-                "Новая учётная запись клиента"
-            } else {
-                "Редактирование клиента"
-            }
-            Text(titleText)
+            Text(if (initial == null) "Новая учётная запись клиента" else "Редактирование клиента")
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (error != null) {
                     Text(
-                        error!!,
-                        color = MaterialTheme.colorScheme.error,
+                        error!!, color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -351,14 +335,11 @@ internal fun ClientFormDialog(
         confirmButton = {
             TextButton(
                 onClick = {
-                    val err = validateClientForm(
-                        lastName, firstName, middleName, phone, email, birthDate
-                    )
+                    val err = validateClientForm(lastName, firstName, middleName, phone, email, birthDate)
                     if (err != null) {
                         error = err
                     } else {
-                        val card = initial?.cardNumber ?: Database.clients.nextCardNumber()
-                        val client = Client(
+                        val client = ClientEntity(
                             id = initial?.id ?: 0,
                             lastName = lastName.trim(),
                             firstName = firstName.trim(),
@@ -367,31 +348,18 @@ internal fun ClientFormDialog(
                             birthDate = birthDate.toString(),
                             phone = phone,
                             email = email.trim().ifBlank { null },
-                            cardNumber = card,
+                            cardNumber = cardNumber ?: "СК-000001",
                             registrationDate = initial?.registrationDate ?: LocalDate.now().toString()
                         )
                         if (initial == null) {
-                            val id = Database.clients.insert(client)
-                            // Автоматическое создание учётной записи: логин client+ID, пароль — 4 цифры телефона
-                            val login = "client$id"
-                            val digits = phone.filter { ch -> ch.isDigit() }
-                            val pwd = if (digits.length >= 4) digits.takeLast(4) else "0000"
-                            Database.write { db ->
-                                Database.users.createClientAccount(
-                                    db, id, login, pwd, client.lastName + " " + client.firstName
-                                )
-                            }
-                            onSave(client.copy(id = id))
+                            vm.insertClient(client, "1234") { }
                         } else {
-                            Database.clients.update(client)
-                            onSave(client)
+                            vm.updateClient(client) { }
                         }
+                        onSaved()
                     }
                 }
-            ) {
-                val buttonText = if (initial == null) "Создать" else "Подтвердить"
-                Text(buttonText)
-            }
+            ) { Text(if (initial == null) "Создать" else "Подтвердить") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Отмена") }
@@ -399,8 +367,42 @@ internal fun ClientFormDialog(
     )
 }
 
-/** Проверка данных клиента по ТЗ п. 4.2; возвращает текст ошибки или null */
-private fun validateClientForm(
+/** Поле телефона с маской +7 (XXX) XXX-XX-XX */
+@Composable
+internal fun PhoneField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { input -> onChange(maskPhone(input)) },
+        label = { Text("Телефон *") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+internal fun maskPhone(input: String): String {
+    val digits = input.filter { it.isDigit() }
+        .let { if (it.startsWith("8")) "7" + it.drop(1) else it }
+        .take(11)
+        .let { if (it.isEmpty()) "" else if (it[0] != '7') "7$it" else it }
+    if (digits.length <= 1) return "+7 ("
+    val sb = StringBuilder("+7 (")
+    sb.append(digits.substring(1, minOf(4, digits.length)))
+    if (digits.length >= 4) sb.append(") ")
+    if (digits.length >= 7) {
+        sb.append(digits.substring(4, 7))
+        sb.append("-")
+    } else if (digits.length > 4) sb.append(digits.substring(4))
+    if (digits.length >= 9) {
+        sb.append(digits.substring(7, 9))
+        sb.append("-")
+    } else if (digits.length > 7) sb.append(digits.substring(7))
+    if (digits.length >= 11) sb.append(digits.substring(9, 11))
+    else if (digits.length > 9) sb.append(digits.substring(9))
+    return sb.toString()
+}
+
+/** Проверка данных клиента по правилам интерфейса; текст ошибки или null */
+internal fun validateClientForm(
     lastName: String,
     firstName: String,
     middleName: String,
@@ -416,74 +418,42 @@ private fun validateClientForm(
     if (middleName.isNotBlank() && !nameRegex.matches(middleName)) {
         return "Отчество: только буквы, до 30 символов, первая заглавная"
     }
-    val digits = phone.filter { ch -> ch.isDigit() }
-    if (digits.length != 11) return "Номер должен содержать 11 цифр"
-    if (email.isNotBlank()) {
-        val emailRegex = Regex("^[\\w.+-]+@[\\w-]+\\.[\\w.]+$")
-        if (!emailRegex.matches(email)) return "Неверный или некорректный e-mail"
+    if (phone.filter { ch -> ch.isDigit() }.length != 11) return "Номер должен содержать 11 цифр"
+    if (email.isNotBlank() && !Regex("^[\\w.+-]+@[\\w-]+\\.[\\w.]+$").matches(email)) {
+        return "Неверный или некорректный e-mail"
     }
     if (birthDate == null) return "Укажите дату рождения"
     if (birthDate.isAfter(LocalDate.now())) return "Дата рождения не может быть больше текущей даты"
     return null
 }
 
-/** Поле телефона с маской +7 (XXX) XXX-XX-XX */
-@Composable
-private fun PhoneField(value: String, onChange: (String) -> Unit) {
-    fun mask(input: String): String {
-        val digits = input.filter { it.isDigit() }
-            .let { if (it.startsWith("8")) "7" + it.drop(1) else it }
-            .take(11)
-            .let { if (it.isEmpty()) "" else if (it[0] != '7') "7$it" else it }
-        if (digits.length <= 1) return "+7 ("
-        val sb = StringBuilder("+7 (")
-        sb.append(digits.substring(1, minOf(4, digits.length)))
-        if (digits.length >= 4) sb.append(") ")
-        if (digits.length >= 7) {
-            sb.append(digits.substring(4, 7))
-            sb.append("-")
-        } else if (digits.length > 4) sb.append(digits.substring(4))
-        if (digits.length >= 9) {
-            sb.append(digits.substring(7, 9))
-            sb.append("-")
-        } else if (digits.length > 7) sb.append(digits.substring(7))
-        if (digits.length >= 11) sb.append(digits.substring(9, 11))
-        else if (digits.length > 9) sb.append(digits.substring(9))
-        return sb.toString()
-    }
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onChange(mask(it)) },
-        label = { Text("Телефон *") },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth()
-    )
-}
+// ----------------------------------------------------------------------
+// Карточка клиента: данные, история абонементов и посещений
+// ----------------------------------------------------------------------
 
-/** Карточка клиента: данные, история абонементов и посещений (ТЗ п. 4.2.1.1) */
 @Composable
 private fun ClientCardDialog(
-    client: Client,
-    onEdit: (Client) -> Unit,
-    onDelete: (Client) -> Unit,
-    onClose: () -> Unit,
-    onMembershipEvent: () -> Unit
+    vm: AdminViewModel,
+    row: ClientRow,
+    onEdit: (Long) -> Unit,
+    onDelete: (ClientRow) -> Unit,
+    onClose: () -> Unit
 ) {
+    val memberships by vm.clientMemberships(row.id).collectAsState()
+    val visits by vm.clientVisits(row.id).collectAsState()
     var showPurchase by remember { mutableStateOf(false) }
-    val memberships = remember(client) { Database.memberships.forClient(client.id) }
-    val visits = remember(client) { Database.attendance.forClient(client.id) }
 
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(client.fioFull) },
+        title = { Text(row.fioFull) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                com.tisbi.sportclub.ui.common.KeyValueRow("Номер карты", client.cardNumber ?: "—")
-                com.tisbi.sportclub.ui.common.KeyValueRow("Пол", if (client.gender == "ж") "женский" else "мужской")
-                com.tisbi.sportclub.ui.common.KeyValueRow("Дата рождения", fmtDateHuman(client.birthDate))
-                com.tisbi.sportclub.ui.common.KeyValueRow("Телефон", client.phone)
-                com.tisbi.sportclub.ui.common.KeyValueRow("Почта", client.email ?: "—")
-                com.tisbi.sportclub.ui.common.KeyValueRow("Дата регистрации", fmtDate(client.registrationDate))
+                com.tisbi.sportclub.ui.common.KeyValueRow("Номер карты", row.cardNumber ?: "—")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Пол", if (row.gender == "ж") "женский" else "мужской")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Дата рождения", fmtDateHuman(row.birthDate))
+                com.tisbi.sportclub.ui.common.KeyValueRow("Телефон", row.phone)
+                com.tisbi.sportclub.ui.common.KeyValueRow("Почта", row.email ?: "—")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Дата регистрации", fmtDate(row.registrationDate))
 
                 Text(
                     "Абонементы (${memberships.size})",
@@ -500,12 +470,12 @@ private fun ClientCardDialog(
                         Column(Modifier.weight(1f)) {
                             Text(m.typeName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             Text(
-                                "${fmtDate(m.membership.startDate)} — ${fmtDate(m.membership.endDate)}",
+                                "${fmtDate(m.startDate)} — ${fmtDate(m.endDate)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        StatusChip(m.membership.status ?: "")
+                        StatusChip(m.status ?: "")
                     }
                 }
 
@@ -517,7 +487,8 @@ private fun ClientCardDialog(
                 )
                 visits.take(8).forEach { v ->
                     Text(
-                        "• ${if (v.sessionName.isNullOrBlank()) "Свободное посещение" else v.sessionName} — ${fmtDateTimeHuman(v.attendance.visitDateTime)} (${v.attendance.status})",
+                        "• ${if (v.sessionName.isNullOrBlank()) "Свободное посещение" else v.sessionName} — " +
+                                "${fmtDateTimeHuman(v.startDateTime)} (${v.status})",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -526,13 +497,13 @@ private fun ClientCardDialog(
         },
         confirmButton = {
             Row {
-                TextButton(onClick = { onEdit(client) }) { Text("Изменить") }
+                TextButton(onClick = { onEdit(row.id) }) { Text("Изменить") }
                 TextButton(onClick = { showPurchase = true }) { Text("Абонемент") }
             }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { onDelete(client) }) {
+                TextButton(onClick = { onDelete(row) }) {
                     Text("Удалить", color = MaterialTheme.colorScheme.error)
                 }
                 TextButton(onClick = onClose) { Text("Закрыть") }
@@ -542,24 +513,32 @@ private fun ClientCardDialog(
 
     if (showPurchase) {
         PurchaseForClientDialog(
-            client = client,
-            onDismiss = { showPurchase = false },
-            onSuccess = { showPurchase = false; onMembershipEvent() }
+            vm = vm,
+            client = row,
+            onDismiss = { showPurchase = false }
         )
     }
 }
 
-/** Оформление абонемента администратором (ТЗ п. 4.2.2) */
+// ----------------------------------------------------------------------
+// Оформление абонемента администратором
+// ----------------------------------------------------------------------
+
 @Composable
 internal fun PurchaseForClientDialog(
-    client: Client,
-    onDismiss: () -> Unit,
-    onSuccess: (String) -> Unit
+    vm: AdminViewModel,
+    client: ClientRow,
+    onDismiss: () -> Unit
 ) {
-    val types = remember { com.tisbi.sportclub.repo.TypesRepo().membershipTypes() }
+    val types by vm.membershipTypes.collectAsState()
     var typeId by remember { mutableStateOf<Long?>(null) }
-    var method by remember { mutableStateOf(com.tisbi.sportclub.db.PaymentMethod.CASH) }
+    var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var error by remember { mutableStateOf<String?>(null) }
+    var close by remember { mutableStateOf(false) }
+
+    LaunchedEffect(close) {
+        if (close) onDismiss()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -568,21 +547,17 @@ internal fun PurchaseForClientDialog(
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(client.fioFull, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(10.dp))
-                DropdownField(
+                com.tisbi.sportclub.ui.common.DropdownField(
                     label = "Тип абонемента",
                     options = types,
                     selected = types.firstOrNull { it.id == typeId },
-                    optionLabel = { "${it.typeName} (${it.duration} дн., ${com.tisbi.sportclub.ui.common.money(it.price)})" },
+                    optionLabel = { "${it.typeName} (${it.duration} дн., ${money(it.price)})" },
                     onSelect = { typeId = it.id; error = null }
                 )
                 Spacer(Modifier.height(10.dp))
-                DropdownField(
+                com.tisbi.sportclub.ui.common.DropdownField(
                     label = "Способ оплаты",
-                    options = listOf(
-                        com.tisbi.sportclub.db.PaymentMethod.CASH,
-                        com.tisbi.sportclub.db.PaymentMethod.CARD,
-                        com.tisbi.sportclub.db.PaymentMethod.ONLINE
-                    ),
+                    options = listOf(PaymentMethod.CASH, PaymentMethod.CARD, PaymentMethod.ONLINE),
                     selected = method,
                     optionLabel = { it },
                     onSelect = { method = it }
@@ -598,10 +573,8 @@ internal fun PurchaseForClientDialog(
                 if (typeId == null) {
                     error = "Выберите тип абонемента"
                 } else {
-                    when (val res = Database.memberships.purchase(client.id, typeId!!, method)) {
-                        is OpResult.Ok -> onSuccess("Абонемент оформлен, чек сформирован")
-                        is OpResult.Error -> error = res.message
-                    }
+                    vm.purchaseFor(client.id, typeId!!, method) { }
+                    close = true
                 }
             }) { Text("Оформить") }
         },

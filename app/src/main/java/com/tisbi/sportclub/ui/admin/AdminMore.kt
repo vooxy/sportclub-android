@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,26 +50,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.MembershipType
-import com.tisbi.sportclub.repo.Database
+import com.tisbi.sportclub.data.MembershipTypeEntity
 import com.tisbi.sportclub.repo.OpResult
-import com.tisbi.sportclub.repo.TypesRepo
 import com.tisbi.sportclub.ui.common.ConfirmDialog
 import com.tisbi.sportclub.ui.common.EmptyState
 import com.tisbi.sportclub.ui.common.StatusChip
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
 import com.tisbi.sportclub.ui.common.money
-import java.time.LocalDate
+import com.tisbi.sportclub.ui.viewmodel.AdminViewModel
 
 /** Раздел «Ещё»: оплаты, контроль доступа, справочники типов */
 @Composable
-internal fun MoreTab(notify: (String) -> Unit, onLogout: () -> Unit) {
+internal fun MoreTab(vm: AdminViewModel, onLogout: () -> Unit, notify: (String) -> Unit) {
     var screen by remember { mutableStateOf("menu") }
 
     when (screen) {
-        "payments" -> PaymentsAdminScreen({ screen = "menu" }, notify)
-        "turnstile" -> TurnstileScreen({ screen = "menu" }, notify)
-        "types" -> TypesScreen({ screen = "menu" }, notify)
+        "payments" -> PaymentsAdminScreen(vm) { screen = "menu" }
+        "turnstile" -> TurnstileScreen(vm) { screen = "menu" }
+        "types" -> TypesScreen(vm) { screen = "menu" }
         else -> MoreMenu(screen = { screen = it }, onLogout = onLogout)
     }
 }
@@ -133,20 +132,14 @@ private fun MenuTile(icon: ImageVector, title: String, subtitle: String, onClick
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PaymentsAdminScreen(onBack: () -> Unit, notify: (String) -> Unit) {
-    var period by remember { mutableIntStateOf(1) } // 0 все, 1 день, 2 неделя, 3 месяц
-    var refresh by remember { mutableIntStateOf(0) }
+private fun PaymentsAdminScreen(vm: AdminViewModel, onBack: () -> Unit) {
+    val period by vm.paymentsPeriodState.collectAsState()
+    val payments by vm.payments.collectAsState()
     var deleting by remember { mutableStateOf<Long?>(null) }
 
-    val from = when (period) {
-        1 -> LocalDate.now()
-        2 -> LocalDate.now().minusDays(7)
-        3 -> LocalDate.now().minusMonths(1)
-        else -> null
-    }
-    val payments = remember(refresh, period) { Database.payments.all(from = from) }
-    val total = payments.filter { it.payment.status == com.tisbi.sportclub.db.PaymentStatus.PAID }
-        .sumOf { it.payment.amount ?: 0.0 }
+    val total = payments
+        .filter { it.status == com.tisbi.sportclub.data.PaymentStatus.PAID }
+        .sumOf { it.amount ?: 0.0 }
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -162,10 +155,10 @@ private fun PaymentsAdminScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(selected = period == 0, onClick = { period = 0 }, label = { Text("Все") })
-            FilterChip(selected = period == 1, onClick = { period = 1 }, label = { Text("Сегодня") })
-            FilterChip(selected = period == 2, onClick = { period = 2 }, label = { Text("Неделя") })
-            FilterChip(selected = period == 3, onClick = { period = 3 }, label = { Text("Месяц") })
+            FilterChip(selected = period == 0, onClick = { vm.setPaymentsPeriod(0) }, label = { Text("Все") })
+            FilterChip(selected = period == 1, onClick = { vm.setPaymentsPeriod(1) }, label = { Text("Сегодня") })
+            FilterChip(selected = period == 2, onClick = { vm.setPaymentsPeriod(2) }, label = { Text("Неделя") })
+            FilterChip(selected = period == 3, onClick = { vm.setPaymentsPeriod(3) }, label = { Text("Месяц") })
         }
         Card(
             Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -192,7 +185,7 @@ private fun PaymentsAdminScreen(onBack: () -> Unit, notify: (String) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)
             ) {
-                items(payments, key = { it.payment.id }) { p ->
+                items(payments, key = { it.id }) { p ->
                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
@@ -201,18 +194,18 @@ private fun PaymentsAdminScreen(onBack: () -> Unit, notify: (String) -> Unit) {
                             Column(Modifier.weight(1f)) {
                                 Text(p.clientFio, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${p.membershipTypeName.ifBlank { "—" }} • ${fmtDateTimeHuman(p.payment.paymentDate)}",
+                                    "${p.typeName ?: "—"} • ${fmtDateTimeHuman(p.paymentDate)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    "${p.payment.paymentMethod} • ${money(p.payment.amount)}",
+                                    "${p.paymentMethod ?: ""} • ${money(p.amount)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            StatusChip(p.payment.status ?: "")
-                            IconButton(onClick = { deleting = p.payment.id }) {
+                            StatusChip(p.status ?: "")
+                            IconButton(onClick = { deleting = p.id }) {
                                 Icon(
                                     Icons.Default.Delete, contentDescription = "Удалить",
                                     tint = MaterialTheme.colorScheme.error
@@ -230,10 +223,8 @@ private fun PaymentsAdminScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             title = "Удаление платежа",
             text = "Удалить запись о платеже из базы данных?",
             onConfirm = {
-                Database.payments.delete(id)
+                vm.deletePayment(id) { }
                 deleting = null
-                refresh++
-                notify("Платёж удалён")
             },
             onDismiss = { deleting = null }
         )
@@ -241,17 +232,15 @@ private fun PaymentsAdminScreen(onBack: () -> Unit, notify: (String) -> Unit) {
 }
 
 // ----------------------------------------------------------------------
-// Контроль доступа: регистрация прохода через турникет (ТЗ п. 4.2.5)
+// Контроль доступа: регистрация прохода через турникет
 // ----------------------------------------------------------------------
 
 @Composable
-private fun TurnstileScreen(onBack: () -> Unit, notify: (String) -> Unit) {
+private fun TurnstileScreen(vm: AdminViewModel, onBack: () -> Unit) {
     var card by remember { mutableStateOf("") }
-    var refresh by remember { mutableIntStateOf(0) }
+    val log by vm.accessLog.collectAsState()
+    val sampleCards by vm.sampleCards.collectAsState()
     var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-
-    val log = remember(refresh) { Database.attendance.accessLog() }
-    val cards = remember { Database.clients.all().mapNotNull { it.cardNumber } }
 
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -280,11 +269,7 @@ private fun TurnstileScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             Spacer(Modifier.width(10.dp))
             Button(
                 onClick = {
-                    result = when (val res = Database.attendance.registerGymEntry(card)) {
-                        is OpResult.Ok -> true to "Проход разрешён. Посещение зарегистрировано."
-                        is OpResult.Error -> false to res.message
-                    }
-                    refresh++
+                    vm.gymEntry(card) { result = it }
                 },
                 modifier = Modifier.height(56.dp)
             ) { Text("Приложить") }
@@ -295,7 +280,7 @@ private fun TurnstileScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            cards.take(3).forEach { c ->
+            sampleCards.forEach { c ->
                 FilterChip(selected = card == c, onClick = { card = c }, label = { Text(c) })
             }
         }
@@ -349,12 +334,12 @@ private fun TurnstileScreen(onBack: () -> Unit, notify: (String) -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text(entry.clientFio, fontWeight = FontWeight.Medium)
                             Text(
-                                fmtDateTimeHuman(entry.attendance.visitDateTime),
+                                fmtDateTimeHuman(entry.visitDateTime),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        StatusChip(entry.attendance.status)
+                        StatusChip(entry.status ?: "")
                     }
                 }
             }
@@ -367,16 +352,15 @@ private fun TurnstileScreen(onBack: () -> Unit, notify: (String) -> Unit) {
 // ----------------------------------------------------------------------
 
 @Composable
-private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
-    var refresh by remember { mutableIntStateOf(0) }
-    val typesRepo = remember { TypesRepo() }
-    val membershipTypes = remember(refresh) { typesRepo.membershipTypes() }
-    val sessionTypes = remember(refresh) { typesRepo.sessionTypes() }
-    var editingMembershipType by remember { mutableStateOf<MembershipType?>(null) }
+private fun TypesScreen(vm: AdminViewModel, onBack: () -> Unit) {
+    val membershipTypes by vm.membershipTypes.collectAsState()
+    val sessionTypes by vm.sessionTypes.collectAsState()
+    var editingMembershipType by remember { mutableStateOf<MembershipTypeEntity?>(null) }
     var creatingMembershipType by remember { mutableStateOf(false) }
     var newSessionType by remember { mutableStateOf("") }
     var newSessionPrice by remember { mutableStateOf("") }
     var deletingSessionType by remember { mutableStateOf<Long?>(null) }
+    var deletingMembershipType by remember { mutableStateOf<Long?>(null) }
 
     Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -419,13 +403,12 @@ private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
                     IconButton(onClick = { editingMembershipType = t }) {
                         Icon(Icons.Default.Edit, contentDescription = "Редактировать")
                     }
-                    IconButton(onClick = {
-                        when (val res = typesRepo.deleteMembershipType(t.id)) {
-                            is OpResult.Ok -> { refresh++; notify("Тип абонемента удалён") }
-                            is OpResult.Error -> notify(res.message)
-                        }
-                    }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
+                    IconButton(onClick = { deletingMembershipType = t.id }) {
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Удалить",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -447,14 +430,18 @@ private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("${t.typeName}", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Text(t.typeName, Modifier.weight(1f), fontWeight = FontWeight.Medium)
                     Text(
                         t.price?.let { money(it) } ?: "—",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     IconButton(onClick = { deletingSessionType = t.id }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = MaterialTheme.colorScheme.error)
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Удалить",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
@@ -470,7 +457,7 @@ private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             Spacer(Modifier.width(8.dp))
             OutlinedTextField(
                 value = newSessionPrice,
-                onValueChange = { newSessionPrice = it.filter { c -> c.isDigit() } },
+                onValueChange = { newSessionPrice = it.filter { ch -> ch.isDigit() } },
                 label = { Text("Цена") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
@@ -478,43 +465,33 @@ private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             Spacer(Modifier.width(8.dp))
             Button(onClick = {
                 if (newSessionType.isBlank()) {
-                    notify("Укажите название типа занятия")
+                    // форма не сохраняет пустое название
                 } else {
-                    typesRepo.insertSessionType(newSessionType.trim(), newSessionPrice.toDoubleOrNull() ?: 0.0)
+                    vm.insertSessionType(newSessionType.trim(), newSessionPrice.toDoubleOrNull() ?: 0.0) { }
                     newSessionType = ""
                     newSessionPrice = ""
-                    refresh++
-                    notify("Тип занятия добавлен")
                 }
             }) { Text("Добавить") }
         }
     }
 
-    creatingMembershipType.let {
-        if (it) {
-            MembershipTypeFormDialog(
-                initial = null,
-                onDismiss = { creatingMembershipType = false },
-                onSave = { t ->
-                    typesRepo.insertMembershipType(t)
-                    creatingMembershipType = false
-                    refresh++
-                    notify("Тип абонемента добавлен")
-                }
-            )
-        }
+    if (creatingMembershipType) {
+        MembershipTypeFormDialog(vm, null) { creatingMembershipType = false }
     }
 
     editingMembershipType?.let { t ->
-        MembershipTypeFormDialog(
-            initial = t,
-            onDismiss = { editingMembershipType = null },
-            onSave = { updated ->
-                typesRepo.updateMembershipType(updated)
-                editingMembershipType = null
-                refresh++
-                notify("Тип абонемента обновлён")
-            }
+        MembershipTypeFormDialog(vm, t) { editingMembershipType = null }
+    }
+
+    deletingMembershipType?.let { id ->
+        ConfirmDialog(
+            title = "Удаление типа абонемента",
+            text = "Удалить этот тип абонемента?",
+            onConfirm = {
+                vm.deleteMembershipType(id) { }
+                deletingMembershipType = null
+            },
+            onDismiss = { deletingMembershipType = null }
         )
     }
 
@@ -523,10 +500,7 @@ private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
             title = "Удаление типа занятия",
             text = "Удалить этот тип занятия?",
             onConfirm = {
-                when (val res = typesRepo.deleteSessionType(id)) {
-                    is OpResult.Ok -> { refresh++; notify("Тип занятия удалён") }
-                    is OpResult.Error -> notify(res.message)
-                }
+                vm.deleteSessionType(id) { }
                 deletingSessionType = null
             },
             onDismiss = { deletingSessionType = null }
@@ -536,9 +510,9 @@ private fun TypesScreen(onBack: () -> Unit, notify: (String) -> Unit) {
 
 @Composable
 private fun MembershipTypeFormDialog(
-    initial: MembershipType?,
-    onDismiss: () -> Unit,
-    onSave: (MembershipType) -> Unit
+    vm: AdminViewModel,
+    initial: MembershipTypeEntity?,
+    onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.typeName ?: "") }
     var duration by remember { mutableStateOf(initial?.duration?.toString() ?: "30") }
@@ -561,14 +535,14 @@ private fun MembershipTypeFormDialog(
                 )
                 OutlinedTextField(
                     value = duration,
-                    onValueChange = { duration = it.filter { c -> c.isDigit() }.take(4) },
+                    onValueChange = { duration = it.filter { ch -> ch.isDigit() }.take(4) },
                     label = { Text("Продолжительность, дней *") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 )
                 OutlinedTextField(
                     value = price,
-                    onValueChange = { price = it.filter { c -> c.isDigit() }.take(7) },
-                    label = { Text("Цена, ₽ *") }, singleLine = true,
+                    onValueChange = { price = it.filter { ch -> ch.isDigit() }.take(7) },
+                    label = { Text("Цена, руб. *") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                 )
                 OutlinedTextField(
@@ -584,15 +558,18 @@ private fun MembershipTypeFormDialog(
                     name.isBlank() -> error = "Укажите название"
                     duration.toIntOrNull() == null || duration.toInt() <= 0 -> error = "Укажите длительность"
                     price.isBlank() -> error = "Укажите цену"
-                    else -> onSave(
-                        MembershipType(
+                    else -> {
+                        val type = MembershipTypeEntity(
                             id = initial?.id ?: 0,
                             typeName = name.trim(),
                             duration = duration.toInt(),
                             price = price.toDouble(),
                             description = description.trim().ifBlank { null }
                         )
-                    )
+                        if (initial == null) vm.insertMembershipType(type) { }
+                        else vm.updateMembershipType(type) { }
+                        onDismiss()
+                    }
                 }
             }) { Text("Сохранить") }
         },

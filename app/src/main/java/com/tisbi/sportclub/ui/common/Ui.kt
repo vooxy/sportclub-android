@@ -23,9 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tisbi.sportclub.db.AttendanceStatus
-import com.tisbi.sportclub.db.MembershipStatus
-import com.tisbi.sportclub.db.PaymentStatus
+import com.tisbi.sportclub.data.AttendanceStatus
+import com.tisbi.sportclub.data.MembershipStatus
+import com.tisbi.sportclub.data.PaymentStatus
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter

@@ -3,12 +3,13 @@
 [![Platform](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-4285F4)](https://developer.android.com/jetpack/compose)
-[![SQLite](https://img.shields.io/badge/DB-SQLite-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org)
+[![Room](https://img.shields.io/badge/DB-Room%203.0.3-2E7D32?logo=sqlite&logoColor=white)](https://developer.android.com/training/data-storage/room)
 [![API](https://img.shields.io/badge/min%20SDK-26%20(Android%208.0)-blue)]()
 
 Мобильное приложение корпоративной информационной системы **«Спортивный клуб»** для платформы Android.
 Приложение объединяет в себе интерфейсы всех ролей клуба — от клиента до бухгалтерии — и работает
-с локальной базой данных SQLite с полным контролем целостности: внешние ключи, транзакции и **10 триггеров**.
+с локальной базой данных SQLite через библиотеку **Room** с полным контролем целостности:
+внешние ключи, транзакции `@Transaction` и **10 триггеров**.
 
 Курсовая работа, Университет управления «ТИСБИ», группа П-311.
 
@@ -34,12 +35,22 @@
 |---|---|---|
 | **Kotlin** | язык приложения | 2.1.21 |
 | **Jetpack Compose + Material 3** | декларативный UI | BOM 2025.06.01 |
-| **SQLite + SQLiteOpenHelper** | локальная БД, прямые SQL-запросы | встроен в Android |
-| **Material Icons Extended** | иконки | из BOM |
-| **Activity Compose / Lifecycle** | компоненты AndroidX | 1.10.1 / 2.9.1 |
+| **Room (генерация кода — KSP)** | доступ к SQLite: сущности, DAO, база данных | 3.0.3 |
+| **Kotlin Coroutines и Flow** | фоновое выполнение запросов и наблюдаемые данные | из состава Kotlin |
+| **Lifecycle ViewModel / Runtime Compose** | состояния экранов и подписка в Compose | 2.9.1 |
 | **Gradle / AGP** | сборка | 8.14.1 / 8.10.1 |
 | **PlantUML** | CASE-средство для диаграмм ([docs/diagrams](docs/diagrams)) | 1.2025.7 |
 | **Android Studio** | среда разработки | — |
+
+## 🏗️ Архитектура
+
+`Compose-экраны → ViewModel (StateFlow) → Repository → DAO (Room) → SQLite`
+
+- **Entity** — 9 аннотируемых сущностей таблиц с первичными и внешними ключами и индексами
+- **DAO** — SQL-запросы: наблюдаемые чтения возвращают `Flow` (экран обновляется при
+  изменении данных), записи — приостанавливаемые `suspend`; составные операции — `@Transaction`
+- **Database** — `AppDatabase` в единственном экземпляре, контрольные данные (`assets/db/seed.sql`)
+  загружаются в `onCreate`, триггеры (`assets/db/triggers.sql`) регистрируются в `onOpen`
 
 ## 📱 Возможности по ролям
 
@@ -54,14 +65,9 @@
 - **Бухгалтерия** (`buh`) — журнал платежей за период, финансовый отчёт с разбивкой по способам оплаты
   и типам абонементов, выгрузка CSV
 
-## 🗄️ База данных
+## 🗄️ Целостность данных
 
-9 таблиц: `Clients`, `Trainers`, `MembershipTypes`, `Memberships`, `Payments`, `SessionTypes`,
-`WorkoutSessions`, `Attendance`, `Users`. Все связи — внешние ключи с включённым контролем
-(`PRAGMA foreign_keys`). Составные операции (оформление и продление абонемента) выполняются
-в транзакциях.
-
-Триггеры целостности — [db/DbHelper.kt](app/src/main/java/com/tisbi/sportclub/db/DbHelper.kt):
+9 таблиц со связями через внешние ключи. Десять триггеров SQLite — [assets/db/triggers.sql](app/src/main/assets/db/triggers.sql):
 
 | Триггер | Правило |
 |---|---|
@@ -99,13 +105,16 @@ git clone <адрес репозитория>
 ```
 app/src/main/java/com/tisbi/sportclub/
 ├── MainActivity.kt           # точка входа, маршрутизация по ролям
-├── SportClubApp.kt           # Application, менеджер сессии
-├── db/
-│   ├── DbHelper.kt           # схема БД, контрольные данные, 10 триггеров
-│   └── Models.kt             # модели данных и справочники статусов
-├── repo/Repos.kt             # репозитории: SQL, проверки правил, транзакции
+├── SportClubApp.kt           # Application, менеджер сессии пользователя
+├── data/
+│   ├── Entities.kt           # сущности Room девяти таблиц (PK, FK, индексы)
+│   ├── Models.kt             # Row-проекции JOIN-запросов и справочники статусов
+│   ├── AppDao.kt             # SQL-запросы: Flow / suspend / @Transaction
+│   └── AppDatabase.kt         # база Room: единственный экземпляр, seed + триггеры
+├── repo/Repos.kt             # репозитории: проверки правил, операции над DAO
 └── ui/
-    ├── login/                # экран входа
+    ├── viewmodel/            # ViewModel по ролям: StateFlow, viewModelScope
+    ├── login/                 # экран входа
     ├── client/               # интерфейс клиента
     ├── admin/                # интерфейс администратора
     ├── trainer/              # интерфейс тренера
@@ -114,8 +123,8 @@ app/src/main/java/com/tisbi/sportclub/
     └── theme/                # цвета Material 3 (тёмная/светлая темы)
 ```
 
-Диаграммы проектирования (UML, ER, архитектура, навигация) — в [docs/diagrams](docs/diagrams),
-исходники PlantUML там же.
+Диаграммы проектирования (UML, ER, архитектура, последовательность, навигация) — в
+[docs/diagrams](docs/diagrams), исходники PlantUML там же.
 
 ## 📄 Лицензия
 

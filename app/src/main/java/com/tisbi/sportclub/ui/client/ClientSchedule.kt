@@ -1,6 +1,5 @@
 package com.tisbi.sportclub.ui.client
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,56 +33,37 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
-import com.tisbi.sportclub.db.Client
-import com.tisbi.sportclub.db.MembershipStatus
-import com.tisbi.sportclub.db.PaymentMethod
-import com.tisbi.sportclub.db.Roles
-import com.tisbi.sportclub.db.SessionDetails
-import com.tisbi.sportclub.repo.Database
-import com.tisbi.sportclub.repo.MembershipRepo
-import com.tisbi.sportclub.repo.OpResult
-import com.tisbi.sportclub.repo.TypesRepo
-import com.tisbi.sportclub.ui.common.StatusChip
+import com.tisbi.sportclub.data.MembershipStatus
+import com.tisbi.sportclub.data.PaymentMethod
+import com.tisbi.sportclub.data.SessionRow
+
 import com.tisbi.sportclub.ui.common.fmtDateTimeHuman
 import com.tisbi.sportclub.ui.common.money
+import com.tisbi.sportclub.ui.viewmodel.ClientViewModel
 
 /**
- * Расписание занятий с фильтрами и записью (ТЗ п. 4.1.1, 4.2.3).
- * Запись выполняется только при действующем абонементе.
+ * Расписание занятий с фильтром по типу и записью на занятие.
+ * Список приходит из наблюдаемого потока Flow и обновляется
+ * автоматически при изменении данных.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleTab(
-    client: Client?,
-    onEvent: (message: String, reload: Boolean) -> Unit
-) {
-    val typesRepo = remember { TypesRepo() }
-    val membershipRepo = remember { MembershipRepo() }
-    var refresh by remember { mutableStateOf(0) }
-
-    var typeFilter by remember { mutableStateOf<Long?>(null) }
-    var selected by remember { mutableStateOf<SessionDetails?>(null) }
-
-    val sessionTypes = remember { typesRepo.sessionTypes() }
-    val sessions = remember(refresh, typeFilter) {
-        Database.schedule.sessions(typeId = typeFilter)
-    }
-    val activeMembership = remember(refresh, client) {
-        client?.let { membershipRepo.activeMembership(it.id) }
-    }
-    val myBookings = remember(refresh, client) {
-        client?.let { Database.attendance.forClient(it.id, upcomingOnly = true) } ?: emptyList()
-    }
+fun ScheduleTab(vm: ClientViewModel, onEvent: (String) -> Unit) {
+    val sessionTypes by vm.sessionTypes.collectAsState()
+    val sessions by vm.sessions.collectAsState()
+    val typeFilter by vm.typeFilterState.collectAsState()
+    val activeMembership by vm.activeMembership.collectAsState()
+    val bookedIds by vm.bookedSessionIds.collectAsState()
+    var selected by remember { mutableStateOf<SessionRow?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         // Фильтры по типу занятия
@@ -96,14 +75,14 @@ fun ScheduleTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
-                selected = typeFilter == null,
-                onClick = { typeFilter = null },
+                selected = typeFilter == 0L,
+                onClick = { vm.setTypeFilter(0L) },
                 label = { Text("Все типы") }
             )
             sessionTypes.forEach { st ->
                 FilterChip(
                     selected = typeFilter == st.id,
-                    onClick = { typeFilter = st.id },
+                    onClick = { vm.setTypeFilter(st.id) },
                     label = { Text(st.typeName) }
                 )
             }
@@ -121,10 +100,10 @@ fun ScheduleTab(
                 ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(sessions, key = { it.session.id }) { s ->
+                items(sessions, key = { it.id }) { s ->
                     SessionCard(
                         details = s,
-                        isBooked = myBookings.any { it.attendance.idSession == s.session.id },
+                        isBooked = bookedIds.contains(s.id),
                         hasMembership = activeMembership != null,
                         onOpen = { selected = s }
                     )
@@ -137,17 +116,10 @@ fun ScheduleTab(
     selected?.let { sel ->
         SessionDetailsDialog(
             details = sel,
-            isBooked = myBookings.any { it.attendance.idSession == sel.session.id },
+            isBooked = bookedIds.contains(sel.id),
             hasMembership = activeMembership != null,
             onBook = {
-                val result = Database.attendance.book(client!!.id, sel.session.id)
-                when (result) {
-                    is OpResult.Ok -> {
-                        refresh++
-                        onEvent("Вы записаны на «${sel.session.sessionName}». Талон доступен в разделе «Записи».", true)
-                    }
-                    is OpResult.Error -> onEvent(result.message, false)
-                }
+                vm.book(sel.id) { onEvent(it) }
                 selected = null
             },
             onDismiss = { selected = null }
@@ -157,13 +129,12 @@ fun ScheduleTab(
 
 @Composable
 private fun SessionCard(
-    details: SessionDetails,
+    details: SessionRow,
     isBooked: Boolean,
     hasMembership: Boolean,
     onOpen: () -> Unit
 ) {
-    val s = details.session
-    val full = details.bookedCount >= s.maxParticipants
+    val full = details.booked >= details.maxParticipants
     Card(
         onClick = onOpen,
         modifier = Modifier.fillMaxWidth(),
@@ -177,7 +148,7 @@ private fun SessionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    s.sessionName,
+                    details.sessionName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
@@ -199,7 +170,7 @@ private fun SessionCard(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    fmtDateTimeHuman(s.startDateTime),
+                    fmtDateTimeHuman(details.startDateTime),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -232,7 +203,7 @@ private fun SessionCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        s.hall ?: "—",
+                        details.hall ?: "—",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -246,7 +217,7 @@ private fun SessionCard(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        "Места: ${details.bookedCount} / ${s.maxParticipants}",
+                        "Места: ${details.booked} / ${details.maxParticipants}",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (full) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -261,26 +232,25 @@ private fun SessionCard(
 /** Детали занятия: полная информация и кнопка записи */
 @Composable
 private fun SessionDetailsDialog(
-    details: SessionDetails,
+    details: SessionRow,
     isBooked: Boolean,
     hasMembership: Boolean,
     onBook: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val s = details.session
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(s.sessionName) },
+        title = { Text(details.sessionName) },
         text = {
             Column {
                 com.tisbi.sportclub.ui.common.KeyValueRow("Тип занятия", details.typeName)
-                com.tisbi.sportclub.ui.common.KeyValueRow("Дата и время", fmtDateTimeHuman(s.startDateTime))
-                com.tisbi.sportclub.ui.common.KeyValueRow("Длительность", "${s.duration} мин")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Дата и время", fmtDateTimeHuman(details.startDateTime))
+                com.tisbi.sportclub.ui.common.KeyValueRow("Длительность", "${details.duration} мин")
                 com.tisbi.sportclub.ui.common.KeyValueRow("Тренер", details.trainerFio)
-                com.tisbi.sportclub.ui.common.KeyValueRow("Зал", s.hall ?: "—")
+                com.tisbi.sportclub.ui.common.KeyValueRow("Зал", details.hall ?: "—")
                 com.tisbi.sportclub.ui.common.KeyValueRow(
                     "Свободные места",
-                    "${s.maxParticipants - details.bookedCount} из ${s.maxParticipants}"
+                    "${details.maxParticipants - details.booked} из ${details.maxParticipants}"
                 )
             }
         },
@@ -300,20 +270,17 @@ private fun SessionDetailsDialog(
 }
 
 /**
- * Покупка/продление абонемента клиентом (ТЗ п. 4.2.4 — онлайн-оплата).
- * После выбора типа абонемента выбирается способ оплаты, формируется
- * запись в таблицах Memberships и Payments.
+ * Покупка абонемента клиентом: выбор типа абонемента и способа оплаты.
+ * Оформление выполняется транзакцией DAO: создаются запись абонемента
+ * и запись платежа с чеком.
  */
 @Composable
 fun PurchaseMembershipDialog(
-    client: Client,
+    vm: ClientViewModel,
     onDismiss: () -> Unit,
-    onSuccess: (String) -> Unit,
-    onError: (String) -> Unit
+    onSuccess: (String) -> Unit
 ) {
-    val typesRepo = remember { TypesRepo() }
-    val membershipRepo = remember { MembershipRepo() }
-    val types = remember { typesRepo.membershipTypes() }
+    val types by vm.membershipTypes.collectAsState()
     var chosen by remember { mutableStateOf<Long?>(null) }
     var paying by remember { mutableStateOf(false) }
 
@@ -329,8 +296,9 @@ fun PurchaseMembershipDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(Modifier.height(4.dp))
+                val client = vm.client.collectAsState().value
                 Text(
-                    client.fioFull,
+                    client?.fioFull ?: "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -341,44 +309,7 @@ fun PurchaseMembershipDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(types, key = { it.id }) { t ->
-                        val selected = chosen == t.id
-                        Card(
-                            onClick = { chosen = t.id },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(t.typeName, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "${t.duration} дн. • ${money(t.price)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    if (!t.description.isNullOrBlank()) {
-                                        Text(
-                                            t.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (selected) {
-                                    Icon(
-                                        Icons.Default.Check, null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
+                        TypeCard(t, chosen == t.id) { chosen = t.id }
                     }
                 }
 
@@ -406,18 +337,15 @@ fun PurchaseMembershipDialog(
                         fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(10.dp))
-                    listOf(
-                        PaymentMethod.ONLINE,
-                        PaymentMethod.CARD,
-                        PaymentMethod.CASH
-                    ).forEach { method ->
+                    listOf(PaymentMethod.ONLINE, PaymentMethod.CARD, PaymentMethod.CASH).forEach { method ->
                         OutlinedButton(
                             onClick = {
-                                val result = membershipRepo.purchase(client.id, chosen!!, method)
-                                when (result) {
-                                    is OpResult.Ok ->
-                                        onSuccess("Абонемент «${type?.typeName}» оплачен и активирован. Чек сформирован.")
-                                    is OpResult.Error -> onError(result.message)
+                                vm.purchase(chosen!!, method) { message ->
+                                    onSuccess(
+                                        if (message.contains("оплачен", ignoreCase = true))
+                                            "Абонемент «${type?.typeName}» оплачен и активирован. Чек сформирован."
+                                        else message
+                                    )
                                 }
                             },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(44.dp),
@@ -428,6 +356,48 @@ fun PurchaseMembershipDialog(
                         Text("← Назад к выбору абонемента")
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypeCard(
+    t: com.tisbi.sportclub.data.MembershipTypeEntity,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(t.typeName, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "${t.duration} дн. • ${money(t.price)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium
+                )
+                if (!t.description.isNullOrBlank()) {
+                    Text(
+                        t.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (selected) {
+                Icon(Icons.Default.Check, null, tint = MaterialTheme.colorScheme.primary)
             }
         }
     }
